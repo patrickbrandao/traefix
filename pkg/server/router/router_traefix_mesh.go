@@ -90,7 +90,7 @@ func (m *Manager) BuildNamedHandlers(ctx context.Context, routers map[string]*dy
 			return recovery.New(ctxRouter, next)
 		})
 
-		handler, err = chain.Extend(m.observabilityMgr.BuildEPChain(ctxRouter, MeshEntryPoint, false, observability)).Then(handler)
+		handler, err = chain.Extend(m.observabilityMgr.BuildEPChain(ctxRouter, MeshEntryPoint, false, observability, router.Metadata)).Then(handler)
 		if err != nil {
 			logger.Debug().Err(err).Msg("Unable to build the handler of a router for the mesh")
 			continue

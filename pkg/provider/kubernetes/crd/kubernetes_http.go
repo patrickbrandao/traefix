@@ -17,6 +17,7 @@ import (
 	"github.com/traefik/traefik/v3/pkg/observability/logs"
 	"github.com/traefik/traefik/v3/pkg/provider"
 	traefikv1alpha1 "github.com/traefik/traefik/v3/pkg/provider/kubernetes/crd/traefikio/v1alpha1"
+	"github.com/traefik/traefik/v3/pkg/provider/kubernetes/k8s"
 	"github.com/traefik/traefik/v3/pkg/tls"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -68,7 +69,7 @@ func (p *Provider) loadIngressRouteConfiguration(ctx context.Context, client *Cl
 			nameBuilder:                  p.nameBuilder,
 		}
 
-		parentRouterNames, err := p.resolveParentRouterNames(client, ingressRoute)
+		parentRouterNames, parentSources, err := p.resolveParentRouterNames(client, ingressRoute)
 		if err != nil {
 			logger.Error().Err(err).Msg("Error resolving parent routers")
 			continue
@@ -113,7 +114,9 @@ func (p *Provider) loadIngressRouteConfiguration(ctx context.Context, client *Cl
 					serviceName = makeSafeKey(wrrKey...)
 				}
 
-				errBuild := cb.buildServicesLB(ctx, ingressRoute.Namespace, spec, serviceName, wrrKey, conf.Services)
+				servicesRef := dynamic.MakeKubernetesRef(ingressRoute, fmt.Sprintf("/spec/routes/%d/services", ri))
+
+				errBuild := cb.buildServicesLB(ctx, ingressRoute.Namespace, spec, serviceName, wrrKey, conf.Services, servicesRef, servicesRef)
 				if errBuild != nil {
 					logger.Error().Err(errBuild).Send()
 					continue
@@ -131,6 +134,8 @@ func (p *Provider) loadIngressRouteConfiguration(ctx context.Context, client *Cl
 				}
 
 				if serversLB != nil {
+					serversLB.Metadata.Kubernetes.Sources.Add(dynamic.MakeKubernetesRef(ingressRoute, fmt.Sprintf("/spec/routes/%d/services/0", ri)))
+
 					// Legacy naming stores the generated Kubernetes Service under the route's own name
 					// (services are shared by identity, not scoped to their parent).
 					if p.nameBuilder.safe {
@@ -156,18 +161,17 @@ func (p *Provider) loadIngressRouteConfiguration(ctx context.Context, client *Cl
 				Rule:        route.Match,
 				Service:     serviceName,
 				ParentRefs:  parentRouterNames,
-				Observability: &dynamic.RouterObservabilityConfig{
-					Metadata: &dynamic.ObservabilityMetadata{
-						Ingress: buildIngressRouteMetadata(ingressRoute),
-					},
-				},
+				Metadata:    k8s.NewMetadata(dynamic.MakeKubernetesRef(ingressRoute, fmt.Sprintf("/spec/routes/%d", ri))),
 			}
+			r.Metadata.Kubernetes.Sources.Add(parentSources...)
 
 			if route.Observability != nil {
-				r.Observability.AccessLogs = route.Observability.AccessLogs
-				r.Observability.Metrics = route.Observability.Metrics
-				r.Observability.Tracing = route.Observability.Tracing
-				r.Observability.TraceVerbosity = route.Observability.TraceVerbosity
+				r.Observability = &dynamic.RouterObservabilityConfig{
+					AccessLogs:     route.Observability.AccessLogs,
+					Metrics:        route.Observability.Metrics,
+					Tracing:        route.Observability.Tracing,
+					TraceVerbosity: route.Observability.TraceVerbosity,
+				}
 			}
 
 			if route.RespondingTimeouts != nil {
@@ -203,20 +207,6 @@ func (p *Provider) loadIngressRouteConfiguration(ctx context.Context, client *Cl
 	}
 
 	return conf
-}
-
-// buildIngressRouteMetadata returns the IngressRoute identity attached to
-// generated routers so that access logs can expose the originating IngressRoute
-// kind, name and namespace. The backing Kubernetes Service identity is
-// intentionally not carried here: under multi-service routes, TraefikService
-// weighted/mirroring/HRW/failover, the actual backend is only known per request
-// and is stamped at runtime from the leaf Service.Observability.
-func buildIngressRouteMetadata(ingressRoute *traefikv1alpha1.IngressRoute) *dynamic.KubernetesMetadata {
-	return &dynamic.KubernetesMetadata{
-		Kind:      "IngressRoute",
-		Namespace: ingressRoute.Namespace,
-		Name:      ingressRoute.Name,
-	}
 }
 
 // buildRouterRespondingTimeouts returns the router responding timeouts, or nil when none is set.
@@ -266,14 +256,16 @@ func makeMiddlewareKeys(ctx context.Context, ingRouteNamespace string, middlewar
 }
 
 // resolveParentRouterNames resolves parent IngressRoute references to router names.
-// It returns the list of parent router names and an error if one occurred during processing.
-func (p *Provider) resolveParentRouterNames(client *Client, ingressRoute *traefikv1alpha1.IngressRoute) ([]string, error) {
+// It returns the list of parent router names, the parts of the parent IngressRoutes they are built from,
+// and an error if one occurred during processing.
+func (p *Provider) resolveParentRouterNames(client *Client, ingressRoute *traefikv1alpha1.IngressRoute) ([]string, []dynamic.KubernetesRef, error) {
 	// If no parent refs, return empty list (not an error).
 	if len(ingressRoute.Spec.ParentRefs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	var parentRouterNames []string
+	var parentSources []dynamic.KubernetesRef
 	for _, parentRef := range ingressRoute.Spec.ParentRefs {
 		// Determine parent namespace (default to child namespace if not specified).
 		parentNamespace := parentRef.Namespace
@@ -283,7 +275,7 @@ func (p *Provider) resolveParentRouterNames(client *Client, ingressRoute *traefi
 
 		// Validate cross-namespace access.
 		if !isNamespaceAllowed(p.AllowCrossNamespace, ingressRoute.Namespace, parentNamespace) {
-			return nil, fmt.Errorf("cross-namespace reference to parent IngressRoute %s/%s not allowed", parentNamespace, parentRef.Name)
+			return nil, nil, fmt.Errorf("cross-namespace reference to parent IngressRoute %s/%s not allowed", parentNamespace, parentRef.Name)
 		}
 
 		var parentIngressRoute *traefikv1alpha1.IngressRoute
@@ -295,7 +287,7 @@ func (p *Provider) resolveParentRouterNames(client *Client, ingressRoute *traefi
 		}
 
 		if parentIngressRoute == nil {
-			return nil, fmt.Errorf("parent IngressRoute %s/%s does not exist", parentNamespace, parentRef.Name)
+			return nil, nil, fmt.Errorf("parent IngressRoute %s/%s does not exist", parentNamespace, parentRef.Name)
 		}
 
 		parentIngressName := parentIngressRoute.Name
@@ -307,14 +299,16 @@ func (p *Provider) resolveParentRouterNames(client *Client, ingressRoute *traefi
 		for ri, route := range parentIngressRoute.Spec.Routes {
 			routerName, err := p.nameBuilder.httpRouter(parentIngressRoute.Namespace, parentIngressName, ri, route.Match)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 
 			parentRouterNames = append(parentRouterNames, routerName)
 		}
+
+		parentSources = append(parentSources, dynamic.MakeKubernetesRef(parentIngressRoute, "/spec/routes"))
 	}
 
-	return parentRouterNames, nil
+	return parentRouterNames, parentSources, nil
 }
 
 type configBuilder struct {
@@ -335,7 +329,10 @@ func (c configBuilder) buildTraefikService(ctx context.Context, tService *traefi
 
 	switch {
 	case tService.Spec.Weighted != nil:
-		return c.buildServicesLB(ctx, tService.Namespace, tService.Spec, id, []string{tService.Namespace, tService.Name, roleWRR}, conf)
+		wrrServiceRef := dynamic.MakeKubernetesRef(tService, "/spec")
+		baseServiceRef := dynamic.MakeKubernetesRef(tService, "/spec/weighted/services")
+
+		return c.buildServicesLB(ctx, tService.Namespace, tService.Spec, id, []string{tService.Namespace, tService.Name, roleWRR}, conf, wrrServiceRef, baseServiceRef)
 	case tService.Spec.Mirroring != nil:
 		return c.buildMirroring(ctx, tService, id, conf)
 	case tService.Spec.HighestRandomWeight != nil:
@@ -352,7 +349,7 @@ func (c configBuilder) buildTraefikService(ctx context.Context, tService *traefi
 // When SafeNaming is enabled, the Kubernetes Services it references are named after parentKey, to keep them scoped
 // to their parent. Otherwise, they are named after their own identity.
 // It adds it to the given conf map.
-func (c configBuilder) buildServicesLB(ctx context.Context, namespace string, tService traefikv1alpha1.TraefikServiceSpec, id string, parentKey []string, conf map[string]*dynamic.Service) error {
+func (c configBuilder) buildServicesLB(ctx context.Context, namespace string, tService traefikv1alpha1.TraefikServiceSpec, id string, parentKey []string, conf map[string]*dynamic.Service, wrrServiceRef, serviceRef dynamic.KubernetesRef) error {
 	var wrrServices []dynamic.WRRService
 
 	// The CRDs have no field to explicitly enable HealthCheck propagation on a Weighted service
@@ -377,6 +374,10 @@ func (c configBuilder) buildServicesLB(ctx context.Context, namespace string, tS
 		}
 
 		if k8sService != nil {
+			ref := serviceRef
+			ref.Path = fmt.Sprintf("%s/%d", serviceRef.Path, si)
+
+			k8sService.Metadata.Kubernetes.Sources.Add(ref)
 			addToConfig(log.Ctx(ctx), "service", fullName, conf, k8sService)
 		}
 
@@ -418,9 +419,11 @@ func (c configBuilder) buildServicesLB(ctx context.Context, namespace string, tS
 		weighted.HealthCheck = &dynamic.HealthCheck{}
 	}
 
-	addToConfig(log.Ctx(ctx), "service", id, conf, &dynamic.Service{
+	wrr := &dynamic.Service{
 		Weighted: weighted,
-	})
+		Metadata: k8s.NewServiceMetadata(wrrServiceRef),
+	}
+	addToConfig(log.Ctx(ctx), "service", id, conf, wrr)
 	return nil
 }
 
@@ -436,6 +439,7 @@ func (c configBuilder) buildMirroring(ctx context.Context, tService *traefikv1al
 	}
 
 	if k8sService != nil {
+		k8sService.Metadata.Kubernetes.Sources.Add(dynamic.MakeKubernetesRef(tService, "/spec/mirroring"))
 		addToConfig(log.Ctx(ctx), "service", fullNameMain, conf, k8sService)
 	}
 
@@ -449,6 +453,7 @@ func (c configBuilder) buildMirroring(ctx context.Context, tService *traefikv1al
 		}
 
 		if k8sService != nil {
+			k8sService.Metadata.Kubernetes.Sources.Add(dynamic.MakeKubernetesRef(tService, fmt.Sprintf("/spec/mirroring/mirrors/%d", mi)))
 			addToConfig(log.Ctx(ctx), "service", mirroredName, conf, k8sService)
 		}
 
@@ -466,6 +471,7 @@ func (c configBuilder) buildMirroring(ctx context.Context, tService *traefikv1al
 			MaxBodySize: mirroring.MaxBodySize,
 			StreamBody:  mirroring.StreamBody,
 		},
+		Metadata: k8s.NewServiceMetadata(dynamic.MakeKubernetesRef(tService, "/spec")),
 	})
 
 	return nil
@@ -495,7 +501,7 @@ func (c configBuilder) buildServersLB(ctx context.Context, svc traefikv1alpha1.L
 		}
 	}
 
-	servers, err := c.loadServers(svc)
+	servers, metadata, err := c.loadServers(svc)
 	if err != nil {
 		return nil, err
 	}
@@ -597,15 +603,7 @@ func (c configBuilder) buildServersLB(ctx context.Context, svc traefikv1alpha1.L
 
 	service := &dynamic.Service{
 		LoadBalancer: lb,
-		Observability: &dynamic.ServiceObservabilityConfig{
-			Metadata: &dynamic.ServiceObservabilityMetadata{
-				Kubernetes: &dynamic.KubernetesServiceMetadata{
-					Namespace: svc.Namespace,
-					Name:      svc.Name,
-					Port:      svc.Port.String(),
-				},
-			},
-		},
+		Metadata:     metadata,
 	}
 	if len(svc.Middlewares) > 0 {
 		mds, err := makeMiddlewareKeys(ctx, svc.Namespace, svc.Middlewares, c.crossProviderNamespaces, c.allowCrossNamespace, c.nameBuilder)
@@ -641,37 +639,40 @@ func (c configBuilder) makeServersTransportKey(parentNamespace string, serversTr
 	return c.nameBuilder.makeID(parentNamespace, serversTransportName), nil
 }
 
-func (c configBuilder) loadServers(svc traefikv1alpha1.LoadBalancerSpec) ([]dynamic.Server, error) {
+func (c configBuilder) loadServers(svc traefikv1alpha1.LoadBalancerSpec) ([]dynamic.Server, *dynamic.ServiceMetadata, error) {
 	service, exists, err := c.client.GetService(svc.Namespace, svc.Name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !exists {
-		return nil, fmt.Errorf("kubernetes service not found: %s/%s", svc.Namespace, svc.Name)
+		return nil, nil, fmt.Errorf("kubernetes service not found: %s/%s", svc.Namespace, svc.Name)
 	}
 
 	svcPort, err := getServicePort(service, svc.Port)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
+	metadata := k8s.NewServiceMetadata(dynamic.MakeKubernetesRef(service, servicePortPath(service, svcPort)))
+	metadata.Kubernetes.ServicePort = svc.Port.String()
+
 	if service.Spec.Type != corev1.ServiceTypeExternalName && svc.HealthCheck != nil {
-		return nil, fmt.Errorf("healthCheck allowed only for ExternalName services: %s/%s", svc.Namespace, svc.Name)
+		return nil, nil, fmt.Errorf("healthCheck allowed only for ExternalName services: %s/%s", svc.Namespace, svc.Name)
 	}
 
 	if service.Spec.Type == corev1.ServiceTypeExternalName {
 		if !c.allowExternalNameServices {
-			return nil, fmt.Errorf("externalName services not allowed: %s/%s", svc.Namespace, svc.Name)
+			return nil, nil, fmt.Errorf("externalName services not allowed: %s/%s", svc.Namespace, svc.Name)
 		}
 
 		protocol, err := parseServiceProtocol(svc.Scheme, svcPort.Name, svcPort.Port)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
 		hostPort := net.JoinHostPort(service.Spec.ExternalName, strconv.Itoa(int(svcPort.Port)))
 
-		return []dynamic.Server{{URL: fmt.Sprintf("%s://%s", protocol, hostPort)}}, nil
+		return []dynamic.Server{{URL: fmt.Sprintf("%s://%s", protocol, hostPort)}}, metadata, nil
 	}
 
 	nativeLB := c.nativeLBByDefault
@@ -681,39 +682,39 @@ func (c configBuilder) loadServers(svc traefikv1alpha1.LoadBalancerSpec) ([]dyna
 	if nativeLB {
 		address, err := getNativeServiceAddress(*service, *svcPort)
 		if err != nil {
-			return nil, fmt.Errorf("getting native Kubernetes Service address: %w", err)
+			return nil, nil, fmt.Errorf("getting native Kubernetes Service address: %w", err)
 		}
 
 		protocol, err := parseServiceProtocol(svc.Scheme, svcPort.Name, svcPort.Port)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
-		return []dynamic.Server{{URL: fmt.Sprintf("%s://%s", protocol, address)}}, nil
+		return []dynamic.Server{{URL: fmt.Sprintf("%s://%s", protocol, address)}}, metadata, nil
 	}
 
 	var servers []dynamic.Server
 	if service.Spec.Type == corev1.ServiceTypeNodePort && svc.NodePortLB {
 		if c.disableClusterScopeResources {
-			return nil, errors.New("nodes lookup is disabled")
+			return nil, nil, errors.New("nodes lookup is disabled")
 		}
 
 		nodes, nodesExists, nodesErr := c.client.GetNodes()
 		if nodesErr != nil {
-			return nil, nodesErr
+			return nil, nil, nodesErr
 		}
 		if !nodesExists || len(nodes) == 0 {
-			return nil, fmt.Errorf("nodes not found for NodePort service %s/%s", svc.Namespace, svc.Name)
+			return nil, nil, fmt.Errorf("nodes not found for NodePort service %s/%s", svc.Namespace, svc.Name)
 		}
 
 		nodes, err = nodePortLBNodes(c.client, service, nodes)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
 		protocol, err := parseServiceProtocol(svc.Scheme, svcPort.Name, svcPort.Port)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
 		for _, node := range nodes {
@@ -729,15 +730,15 @@ func (c configBuilder) loadServers(svc traefikv1alpha1.LoadBalancerSpec) ([]dyna
 		}
 
 		if len(servers) == 0 {
-			return nil, fmt.Errorf("no servers were generated for service %s in namespace", svc.Name)
+			return nil, nil, fmt.Errorf("no servers were generated for service %s in namespace", svc.Name)
 		}
 
-		return servers, nil
+		return servers, metadata, nil
 	}
 
 	endpointSlices, err := c.client.GetEndpointSlicesForService(svc.Namespace, svc.Name)
 	if err != nil {
-		return nil, fmt.Errorf("getting endpointslices: %w", err)
+		return nil, nil, fmt.Errorf("getting endpointslices: %w", err)
 	}
 
 	addresses := map[string]struct{}{}
@@ -755,7 +756,7 @@ func (c configBuilder) loadServers(svc traefikv1alpha1.LoadBalancerSpec) ([]dyna
 
 		protocol, err := parseServiceProtocol(svc.Scheme, svcPort.Name, svcPort.Port)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
 		for _, endpoint := range endpointSlice.Endpoints {
@@ -781,10 +782,10 @@ func (c configBuilder) loadServers(svc traefikv1alpha1.LoadBalancerSpec) ([]dyna
 	}
 
 	if len(servers) == 0 && !c.allowEmptyServices {
-		return nil, fmt.Errorf("no servers found for %s/%s", svc.Namespace, svc.Name)
+		return nil, nil, fmt.Errorf("no servers found for %s/%s", svc.Namespace, svc.Name)
 	}
 
-	return servers, nil
+	return servers, metadata, nil
 }
 
 // nameAndService returns the name that should be used for the svc service in the generated config.
@@ -850,6 +851,7 @@ func (c configBuilder) buildHRW(ctx context.Context, tService *traefikv1alpha1.T
 		}
 
 		if k8sService != nil {
+			k8sService.Metadata.Kubernetes.Sources.Add(dynamic.MakeKubernetesRef(tService, fmt.Sprintf("/spec/highestRandomWeight/services/%d", si)))
 			addToConfig(log.Ctx(ctx), "service", hrwServiceName, conf, k8sService)
 		}
 
@@ -868,6 +870,7 @@ func (c configBuilder) buildHRW(ctx context.Context, tService *traefikv1alpha1.T
 		HighestRandomWeight: &dynamic.HighestRandomWeight{
 			Services: hrwServices,
 		},
+		Metadata: k8s.NewServiceMetadata(dynamic.MakeKubernetesRef(tService, "/spec")),
 	})
 
 	return nil
@@ -895,16 +898,33 @@ func (c configBuilder) buildFailover(ctx context.Context, tService *traefikv1alp
 		},
 	}
 
-	conf[id] = &dynamic.Service{Failover: failover}
+	addToConfig(log.Ctx(ctx), "service", id, conf, &dynamic.Service{
+		Failover: failover,
+		Metadata: k8s.NewServiceMetadata(dynamic.MakeKubernetesRef(tService, "/spec")),
+	})
+
 	if failoverService != nil {
-		conf[failoverName] = failoverService
+		failoverService.Metadata.Kubernetes.Sources.Add(dynamic.MakeKubernetesRef(tService, "/spec/failover/service"))
+		addToConfig(log.Ctx(ctx), "service", failoverName, conf, failoverService)
 	}
 
 	if fallback != nil {
-		conf[fallbackName] = fallback
+		fallback.Metadata.Kubernetes.Sources.Add(dynamic.MakeKubernetesRef(tService, "/spec/failover/fallback"))
+		addToConfig(log.Ctx(ctx), "service", fallbackName, conf, fallback)
 	}
 
 	return nil
+}
+
+// servicePortPath returns the JSON Pointer of port in the service ports,
+// or the one of the service spec for an ExternalName Service port that is not declared, as any port is then allowed.
+func servicePortPath(service *corev1.Service, port *corev1.ServicePort) string {
+	i := slices.Index(service.Spec.Ports, *port)
+	if i < 0 {
+		return "/spec"
+	}
+
+	return fmt.Sprintf("/spec/ports/%d", i)
 }
 
 func splitSvcNameProvider(name string) (string, string) {
