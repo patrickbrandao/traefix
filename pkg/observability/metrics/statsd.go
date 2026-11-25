@@ -43,6 +43,9 @@ const (
 	statsdServiceInflightRequestsName = "service.inflight.requests"
 	statsdServiceReqsBytesName        = "service.requests.bytes.total"
 	statsdServiceRespsBytesName       = "service.responses.bytes.total"
+
+	statsdRouterTCPOpenConnsName    = "router.tcp.open.connections"
+	statsdRouterTCPTLSOpenConnsName = "router.tcp.tls.open.connections"
 )
 
 // RegisterStatsd registers the metrics pusher if this didn't happen yet and creates a statsd Registry instance.
@@ -94,6 +97,12 @@ func RegisterStatsd(ctx context.Context, config *otypes.Statsd) Registry {
 		registry.serviceInflightRequestsGauge = statsdClient.NewGauge(statsdServiceInflightRequestsName)
 		registry.serviceReqsBytesCounter = statsdClient.NewCounter(statsdServiceReqsBytesName, 1.0)
 		registry.serviceRespsBytesCounter = statsdClient.NewCounter(statsdServiceRespsBytesName, 1.0)
+	}
+
+	if config.EnableTCPRouterMetrics {
+		registry.tcpRouterEnabled = config.EnableTCPRouterMetrics
+		registry.routerTCPOpenConnectionsGauge = newStatefulGauge(statsdClient.NewGauge(statsdRouterTCPOpenConnsName), true)
+		registry.routerTCPTLSOpenConnectionsGauge = newStatefulGauge(statsdClient.NewGauge(statsdRouterTCPTLSOpenConnsName), true)
 	}
 
 	return registry

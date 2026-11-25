@@ -19,6 +19,9 @@ type Registry interface {
 	// IsSvcEnabled shows whether metrics instrumentation is enabled on services.
 	IsSvcEnabled() bool
 
+	// IsTCPRouterEnabled shows whether metrics instrumentation is enabled on TCP routers.
+	IsTCPRouterEnabled() bool
+
 	// server metrics
 
 	ConfigReloadsCounter() metrics.Counter
@@ -57,6 +60,11 @@ type Registry interface {
 	ServiceRespsBytesCounter() metrics.Counter
 
 	traefixRegistry
+
+	// TCP router metrics
+
+	RouterTCPOpenConnectionsGauge() metrics.Gauge
+	RouterTCPTLSOpenConnectionsGauge() metrics.Gauge
 }
 
 // NewVoidRegistry is a noop implementation of metrics.Registry.
@@ -91,6 +99,9 @@ func NewMultiRegistry(registries []Registry) Registry {
 	var serviceInflightRequestsGauge []metrics.Gauge
 	var serviceReqsBytesCounter []metrics.Counter
 	var serviceRespsBytesCounter []metrics.Counter
+
+	var routerTCPOpenConnectionsGauge []metrics.Gauge
+	var routerTCPTLSOpenConnectionsGauge []metrics.Gauge
 
 	for _, r := range registries {
 		if r.ConfigReloadsCounter() != nil {
@@ -159,6 +170,13 @@ func NewMultiRegistry(registries []Registry) Registry {
 		if r.ServiceRespsBytesCounter() != nil {
 			serviceRespsBytesCounter = append(serviceRespsBytesCounter, r.ServiceRespsBytesCounter())
 		}
+
+		if r.RouterTCPOpenConnectionsGauge() != nil {
+			routerTCPOpenConnectionsGauge = append(routerTCPOpenConnectionsGauge, r.RouterTCPOpenConnectionsGauge())
+		}
+		if r.RouterTCPTLSOpenConnectionsGauge() != nil {
+			routerTCPTLSOpenConnectionsGauge = append(routerTCPTLSOpenConnectionsGauge, r.RouterTCPTLSOpenConnectionsGauge())
+		}
 	}
 
 	return &standardRegistry{
@@ -188,6 +206,10 @@ func NewMultiRegistry(registries []Registry) Registry {
 		serviceReqsBytesCounter:        multi.NewCounter(serviceReqsBytesCounter...),
 		serviceRespsBytesCounter:       multi.NewCounter(serviceRespsBytesCounter...),
 		traefix:                        newMultiTraefixMetrics(registries),
+
+		tcpRouterEnabled:                 len(routerTCPOpenConnectionsGauge) > 0,
+		routerTCPOpenConnectionsGauge:    multi.NewGauge(routerTCPOpenConnectionsGauge...),
+		routerTCPTLSOpenConnectionsGauge: multi.NewGauge(routerTCPTLSOpenConnectionsGauge...),
 	}
 }
 
@@ -219,6 +241,10 @@ type standardRegistry struct {
 	serviceRespsBytesCounter       metrics.Counter
 
 	traefix traefixMetrics
+
+	tcpRouterEnabled                 bool
+	routerTCPOpenConnectionsGauge    metrics.Gauge
+	routerTCPTLSOpenConnectionsGauge metrics.Gauge
 }
 
 func (r *standardRegistry) IsEpEnabled() bool {
@@ -231,6 +257,10 @@ func (r *standardRegistry) IsRouterEnabled() bool {
 
 func (r *standardRegistry) IsSvcEnabled() bool {
 	return r.svcEnabled
+}
+
+func (r *standardRegistry) IsTCPRouterEnabled() bool {
+	return r.tcpRouterEnabled
 }
 
 func (r *standardRegistry) ConfigReloadsCounter() metrics.Counter {
@@ -319,6 +349,14 @@ func (r *standardRegistry) ServiceReqsBytesCounter() metrics.Counter {
 
 func (r *standardRegistry) ServiceRespsBytesCounter() metrics.Counter {
 	return r.serviceRespsBytesCounter
+}
+
+func (r *standardRegistry) RouterTCPOpenConnectionsGauge() metrics.Gauge {
+	return r.routerTCPOpenConnectionsGauge
+}
+
+func (r *standardRegistry) RouterTCPTLSOpenConnectionsGauge() metrics.Gauge {
+	return r.routerTCPTLSOpenConnectionsGauge
 }
 
 // ScalableHistogram is a Histogram with a predefined time unit,

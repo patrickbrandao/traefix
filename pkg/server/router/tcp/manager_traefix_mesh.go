@@ -84,7 +84,7 @@ func (m *Manager) BuildNamedHandlers(ctx context.Context, routers map[string]*dy
 		logger := log.Ctx(ctx).With().Str(logs.RouterName, routerName).Logger()
 		ctxRouter := logger.WithContext(provider.AddInContext(ctx, routerName))
 
-		handler, err := m.buildTCPHandler(ctxRouter, &runtime.TCPRouterInfo{TCPRouter: config.DeepCopy()})
+		handler, err := m.buildTCPHandler(ctxRouter, "", routerName, &runtime.TCPRouterInfo{TCPRouter: config.DeepCopy()})
 		if err != nil {
 			// The router itself reports the error on its entry points: this copy only serves the mesh.
 			logger.Debug().Err(err).Msg("Unable to build the handler of a router for the mesh")

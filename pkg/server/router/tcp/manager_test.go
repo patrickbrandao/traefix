@@ -370,7 +370,7 @@ func TestRuntimeConfiguration(t *testing.T) {
 			middlewaresBuilder := tcpmiddleware.NewBuilder(conf.TCPMiddlewares)
 
 			routerManager := NewManager(conf, serviceManager, middlewaresBuilder,
-				nil, nil, tlsManager, nil, nil)
+				nil, nil, nil, tlsManager, nil, nil)
 
 			_ = routerManager.BuildHandlers(t.Context(), entryPoints)
 
@@ -464,7 +464,7 @@ func TestConflictingTLSOptions(t *testing.T) {
 
 			middlewaresBuilder := tcpmiddleware.NewBuilder(conf.TCPMiddlewares)
 
-			routerManager := NewManager(conf, serviceManager, middlewaresBuilder, nil, nil, tlsManager, nil, nil)
+			routerManager := NewManager(conf, serviceManager, middlewaresBuilder, nil, nil, nil, tlsManager, nil, nil)
 
 			handlers := routerManager.BuildHandlers(t.Context(), []string{"web"})
 
@@ -525,7 +525,7 @@ func TestTLSHandshakeTimeout(t *testing.T) {
 
 	middlewaresBuilder := tcpmiddleware.NewBuilder(conf.TCPMiddlewares)
 
-	routerManager := NewManager(conf, serviceManager, middlewaresBuilder, nil, nil, tlsManager, nil, map[string]time.Duration{"web": 42 * time.Second})
+	routerManager := NewManager(conf, serviceManager, middlewaresBuilder, nil, nil, nil, tlsManager, nil, map[string]time.Duration{"web": 42 * time.Second})
 
 	handlers := routerManager.BuildHandlers(t.Context(), []string{"web"})
 	require.Contains(t, handlers, "web")
@@ -578,7 +578,7 @@ func TestHTTPSForwarderGetsTLSConn(t *testing.T) {
 
 	middlewaresBuilder := tcpmiddleware.NewBuilder(conf.TCPMiddlewares)
 
-	routerManager := NewManager(conf, serviceManager, middlewaresBuilder, nil, nil, tlsManager, nil, map[string]time.Duration{"web": 42 * time.Second})
+	routerManager := NewManager(conf, serviceManager, middlewaresBuilder, nil, nil, nil, tlsManager, nil, map[string]time.Duration{"web": 42 * time.Second})
 
 	handlers := routerManager.BuildHandlers(t.Context(), []string{"web"})
 	require.Contains(t, handlers, "web")

@@ -51,6 +51,9 @@ const (
 	influxDBServiceInflightRequestsName = "traefik.service.inflight.requests"
 	influxDBServiceReqsBytesName        = "traefik.service.requests.bytes.total"
 	influxDBServiceRespsBytesName       = "traefik.service.responses.bytes.total"
+
+	influxDBRouterTCPOpenConnsName    = "traefik.router.tcp.open.connections"
+	influxDBRouterTCPTLSOpenConnsName = "traefik.router.tcp.tls.open.connections"
 )
 
 // RegisterInfluxDB2 creates metrics exporter for InfluxDB2.
@@ -116,6 +119,12 @@ func RegisterInfluxDB2(ctx context.Context, config *otypes.InfluxDB2) Registry {
 		registry.serviceInflightRequestsGauge = influxDB2Store.NewGauge(influxDBServiceInflightRequestsName)
 		registry.serviceReqsBytesCounter = influxDB2Store.NewCounter(influxDBServiceReqsBytesName)
 		registry.serviceRespsBytesCounter = influxDB2Store.NewCounter(influxDBServiceRespsBytesName)
+	}
+
+	if config.EnableTCPRouterMetrics {
+		registry.tcpRouterEnabled = config.EnableTCPRouterMetrics
+		registry.routerTCPOpenConnectionsGauge = newStatefulGauge(influxDB2Store.NewGauge(influxDBRouterTCPOpenConnsName), false)
+		registry.routerTCPTLSOpenConnectionsGauge = newStatefulGauge(influxDB2Store.NewGauge(influxDBRouterTCPTLSOpenConnsName), false)
 	}
 
 	return registry

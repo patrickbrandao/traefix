@@ -54,6 +54,9 @@ const (
 	ddServiceInflightRequestsName = "service.inflight.requests"
 	ddServiceReqsBytesName        = "service.requests.bytes.total"
 	ddServiceRespsBytesName       = "service.responses.bytes.total"
+
+	ddRouterTCPOpenConnsName    = "router.tcp.open.connections"
+	ddRouterTCPTLSOpenConnsName = "router.tcp.tls.open.connections"
 )
 
 // RegisterDatadog registers the metrics pusher if this didn't happen yet and creates a datadog Registry instance.
@@ -107,6 +110,12 @@ func RegisterDatadog(ctx context.Context, config *otypes.Datadog) Registry {
 		registry.serviceInflightRequestsGauge = datadogClient.NewGauge(ddServiceInflightRequestsName)
 		registry.serviceReqsBytesCounter = datadogClient.NewCounter(ddServiceReqsBytesName, 1.0)
 		registry.serviceRespsBytesCounter = datadogClient.NewCounter(ddServiceRespsBytesName, 1.0)
+	}
+
+	if config.EnableTCPRouterMetrics {
+		registry.tcpRouterEnabled = config.EnableTCPRouterMetrics
+		registry.routerTCPOpenConnectionsGauge = datadogClient.NewGauge(ddRouterTCPOpenConnsName)
+		registry.routerTCPTLSOpenConnectionsGauge = datadogClient.NewGauge(ddRouterTCPTLSOpenConnsName)
 	}
 
 	return registry
