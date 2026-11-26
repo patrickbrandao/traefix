@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -298,7 +299,6 @@ func (p *ReverseProxy) roundTrip(rw http.ResponseWriter, req *http.Request, outR
 		}
 	}
 
-	var co *conn
 	for {
 		select {
 		case <-ctx.Done():
@@ -307,8 +307,7 @@ func (p *ReverseProxy) roundTrip(rw http.ResponseWriter, req *http.Request, outR
 		default:
 		}
 
-		var err error
-		co, err = connPool.AcquireConn()
+		co, err := connPool.AcquireConn()
 		if err != nil {
 			return false, fmt.Errorf("acquire connection: %w", err)
 		}
@@ -330,47 +329,92 @@ func (p *ReverseProxy) roundTrip(rw http.ResponseWriter, req *http.Request, outR
 			// WroteRequest hook is used by the tracing middleware to detect if the request has been written.
 			trace.WroteRequest(httptrace.WroteRequestInfo{})
 		}
-		if err == nil {
-			break
+		if err != nil {
+			log.Ctx(ctx).Debug().Err(err).Msg("Error while writing request")
+
+			co.Close()
+
+			// A request is only replayed on a reused connection, like the standard transport does.
+			if !co.reused || (wd.written && !isReplayable(req)) {
+				return false, err
+			}
+
+			continue
 		}
 
-		log.Ctx(ctx).Debug().Err(err).Msg("Error while writing request")
-
-		co.Close()
-
-		if wd.written && !isReplayable(req) {
-			return false, err
+		// The read timeout clock starts once the request is fully written:
+		// this deadline interrupts the connection pending read if the backend
+		// does not send any response byte in time.
+		co.responsePending.Store(true)
+		if co.readTimeout > 0 {
+			_ = co.Conn.SetReadDeadline(time.Now().Add(co.readTimeout))
 		}
+
+		// The response header timeout starts once the request is written, before the readLoop is unlocked below,
+		// as the readLoop only receives the responseWriter when the first response byte arrives.
+		// Closing the connection interrupts the readLoop read, which then reports the error.
+		var (
+			responseHeaderTimer    *time.Timer
+			responseHeaderTimedOut atomic.Bool
+		)
+		if co.responseHeaderTimeout > 0 {
+			responseHeaderTimer = time.AfterFunc(co.responseHeaderTimeout, func() {
+				responseHeaderTimedOut.Store(true)
+				co.Close()
+			})
+		}
+
+		// Sending the responseWriter unlocks the connection readLoop, to handle the response.
+		// The readLoop can have returned while the request was written, for example when the backend closed the
+		// connection. Nothing receives on RWCh anymore, and the error that made it return waits on ErrCh.
+		select {
+		case co.RWCh <- rwWithUpgrade{
+			ReqMethod:           req.Method,
+			RW:                  rw,
+			Upgrade:             upgradeResponseHandler(req.Context(), reqUpType),
+			ResponseHeaderTimer: responseHeaderTimer,
+		}:
+
+		case err = <-co.ErrCh:
+			// The timer can have fired before the readLoop received the responseWriter.
+			if responseHeaderTimer != nil && !responseHeaderTimer.Stop() {
+				return false, timeoutError{errors.New("timeout awaiting response headers")}
+			}
+
+			log.Ctx(ctx).Debug().Err(err).Msg("Connection closed before handling the response")
+
+			co.Close()
+
+			if co.readTimeout > 0 {
+				var netErr net.Error
+				if errors.As(err, &netErr) && netErr.Timeout() {
+					return false, err
+				}
+			}
+
+			if !co.reused || !isReplayable(req) {
+				return false, err
+			}
+
+			continue
+		}
+
+		err = <-co.ErrCh
+
+		if responseHeaderTimer != nil {
+			responseHeaderTimer.Stop()
+		}
+
+		if err != nil && responseHeaderTimedOut.Load() {
+			return co.responseStarted.Load(), timeoutError{errors.New("timeout awaiting response headers")}
+		}
+		if err != nil {
+			return co.responseStarted.Load(), err
+		}
+
+		connPool.ReleaseConn(co)
+		return false, nil
 	}
-
-	// The read timeout clock starts once the request is fully written:
-	// this deadline interrupts the connection pending read if the backend
-	// does not send any response byte in time.
-	co.responsePending.Store(true)
-	if co.readTimeout > 0 {
-		_ = co.Conn.SetReadDeadline(time.Now().Add(co.readTimeout))
-	}
-
-	// Sending the responseWriter unlocks the connection readLoop, to handle the response.
-	select {
-	case co.RWCh <- rwWithUpgrade{
-		ReqMethod: req.Method,
-		RW:        rw,
-		Upgrade:   upgradeResponseHandler(req.Context(), reqUpType),
-	}:
-
-	// The readLoop can terminate without receiving the responseWriter:
-	// waiting on the RWCh send alone would hang forever.
-	case <-co.readLoopDone:
-		return false, fmt.Errorf("awaiting response: %w", co.readLoopErr)
-	}
-
-	if err := <-co.ErrCh; err != nil {
-		return co.responseStarted.Load(), err
-	}
-
-	connPool.ReleaseConn(co)
-	return false, nil
 }
 
 func (p *ReverseProxy) writeRequest(co net.Conn, outReq *fasthttp.Request) error {
