@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"slices"
 	"time"
 
 	"github.com/go-kit/kit/metrics"
@@ -56,6 +57,7 @@ var otlpSecondsUnit = "s"
 type traefixRegistry interface {
 	clusterRegistry
 	meshRegistry
+	cacheRegistry
 	meshSatelliteRegistry
 
 	// FingerprintExportRecordsCounter counts the records queued for export, by entrypoint and type.
@@ -95,6 +97,7 @@ type traefixMetrics struct {
 
 	cluster clusterMetrics
 	mesh    meshMetrics
+	cache   cacheMetrics
 }
 
 func (r *standardRegistry) FingerprintExportRecordsCounter() metrics.Counter {
@@ -188,6 +191,7 @@ func newMultiTraefixMetrics(registries []Registry) traefixMetrics {
 		wafRuleMatches:                multi.NewCounter(wafRuleMatches...),
 		cluster:                       newMultiClusterMetrics(registries),
 		mesh:                          newMultiMeshMetrics(registries),
+		cache:                         newMultiCacheMetrics(registries),
 	}
 }
 
@@ -250,11 +254,12 @@ func newPrometheusTraefixMetrics(buckets []float64) (traefixMetrics, []vector) {
 
 	vectors := []vector{records.cv, dropped.cv, batches.cv, queue.gv, send.hv, truncated.cv, failOpen.cv, wafRequests.cv, wafDuration.hv, wafRuleMatches.cv}
 
-	var clusterVectors, meshVectors []vector
+	var clusterVectors, meshVectors, cacheVectors []vector
 	m.cluster, clusterVectors = newPrometheusClusterMetrics()
 	m.mesh, meshVectors = newPrometheusMeshMetrics()
+	m.cache, cacheVectors = newPrometheusCacheMetrics()
 
-	return m, append(append(vectors, clusterVectors...), meshVectors...)
+	return m, slices.Concat(vectors, clusterVectors, meshVectors, cacheVectors)
 }
 
 func newDatadogTraefixMetrics(client *dogstatsd.Dogstatsd) traefixMetrics {
@@ -272,6 +277,7 @@ func newDatadogTraefixMetrics(client *dogstatsd.Dogstatsd) traefixMetrics {
 	m.wafDuration, _ = NewHistogramWithScale(client.NewHistogram(statsdWAFDurationName, 1.0), time.Second)
 	m.cluster = newDatadogClusterMetrics(client)
 	m.mesh = newDatadogMeshMetrics(client)
+	m.cache = newDatadogCacheMetrics(client)
 
 	return m
 }
@@ -291,6 +297,7 @@ func newStatsdTraefixMetrics(client *statsd.Statsd) traefixMetrics {
 	m.wafDuration, _ = NewHistogramWithScale(client.NewTiming(statsdWAFDurationName, 1.0), time.Millisecond)
 	m.cluster = newStatsdClusterMetrics(client)
 	m.mesh = newStatsdMeshMetrics(client)
+	m.cache = newStatsdCacheMetrics(client)
 
 	return m
 }
@@ -310,6 +317,7 @@ func newInfluxDB2TraefixMetrics(store *influx.Influx) traefixMetrics {
 	m.wafDuration, _ = NewHistogramWithScale(store.NewHistogram(influxDBFingerprintPrefix+statsdWAFDurationName), time.Second)
 	m.cluster = newInfluxDB2ClusterMetrics(store)
 	m.mesh = newInfluxDB2MeshMetrics(store)
+	m.cache = newInfluxDB2CacheMetrics(store)
 
 	return m
 }
@@ -339,6 +347,7 @@ func newOTLPTraefixMetrics(meter metric.Meter) traefixMetrics {
 		"How long a Coraza middleware took to process a request, without the next handlers, partitioned by middleware.", otlpSecondsUnit), time.Second)
 	m.cluster = newOTLPClusterMetrics(meter)
 	m.mesh = newOTLPMeshMetrics(meter)
+	m.cache = newOTLPCacheMetrics(meter)
 
 	return m
 }

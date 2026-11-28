@@ -301,6 +301,22 @@ os seus routers, não importa nenhum, não usa Valkey e não pede certificado à
   (58 verificações): `MASQUERADE`, `--random-fully`, `conntrack` apagado, UDP bloqueado, prioridades, certificados com o
   Pebble e 200 satélites num processo (`TestSwarm` em `pkg/mesh/swarm_test.go`, só com `TRAEFIX_MESH_SWARM`).
 
+## Cache HTTP
+
+Especificação: `tmp/report-http-cache.md` (sete etapas). Implementado até agora:
+
+- **RAM e coalescência** (etapas 1 e 2): stores em `cache.stores.<nome>.memory` (`maxSize`, `maxObjectSize`, `maxTtl`,
+  limites por store e não por middleware; sem store `default` declarado, ele existe só em RAM com 256 MiB) e middleware
+  `httpCache` no router, com as opções do Traefik Hub (`maxTtl`, `excludedResponseCodes`, `disableCacheStatusHeader`) e
+  as do Traefix (`defaultTtl`, `key`, `perUser`, `ignoreRequestCookies`, `ignoreClientNoCache`, `lock.timeout`). Segue a
+  RFC 9111 para cache compartilhado; `Authorization` e `Cookie` passam direto salvo `perUser`; `Set-Cookie`, `private`,
+  `no-cache` e `Vary: *` não são guardados. Pedidos simultâneos da mesma chave ausente viram um ao backend.
+  `Cache-Status` (RFC 9211) e `X-Cache-Status`; métricas `traefik_cache_*`. Código em `pkg/cache/` e
+  `pkg/middlewares/httpcache/`; ganchos no upstream em `pkg/config/dynamic/middlewares.go` (campo `HTTPCache`),
+  `pkg/server/middleware/middlewares.go`, `pkg/config/static/static_config.go` (campo `Cache`) e `cmd/traefik/traefik.go`.
+  Documentação: `docs/content/reference/routing-configuration/http/middlewares/httpcache.md` e
+  `docs/content/reference/install-configuration/cache.md`.
+
 ## Infopage
 
 `infopage/` (fork do `traefik/whoami`, imagem `tmsoftbrasil/traefix-infopage`, em

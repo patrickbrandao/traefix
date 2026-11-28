@@ -25,6 +25,7 @@ import (
 	"github.com/traefik/traefik/v3/cmd"
 	"github.com/traefik/traefik/v3/cmd/healthcheck"
 	cmdVersion "github.com/traefik/traefik/v3/cmd/version"
+	"github.com/traefik/traefik/v3/pkg/cache"
 	tcli "github.com/traefik/traefik/v3/pkg/cli"
 	"github.com/traefik/traefik/v3/pkg/cluster"
 	"github.com/traefik/traefik/v3/pkg/collector"
@@ -261,6 +262,12 @@ func setupServer(staticConfiguration *static.Configuration, rotateTraefikLog fun
 	cluster.SetMetricsRegistry(metricsRegistry)
 	mesh.SetMetricsRegistry(metricsRegistry)
 	acme.SetMetricsRegistry(metricsRegistry)
+	cache.SetMetricsRegistry(metricsRegistry)
+
+	if err := cache.Configure(staticConfiguration.Cache); err != nil {
+		return nil, fmt.Errorf("creating the cache stores: %w", err)
+	}
+
 	accessLog := setupAccessLog(ctx, staticConfiguration.AccessLog)
 	tracer, tracerCloser := setupTracing(ctx, staticConfiguration.Tracing)
 	observabilityMgr := middleware.NewObservabilityMgr(*staticConfiguration, metricsRegistry, semConvMetricRegistry, accessLog, tracer, tracerCloser, rotateTraefikLog)

@@ -2,10 +2,12 @@ package label
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/traefik/paerser/file"
+	ptypes "github.com/traefik/paerser/types"
 	"github.com/traefik/traefik/v3/pkg/config/dynamic"
 )
 
@@ -87,4 +89,58 @@ func TestCoraza_decode(t *testing.T) {
 		CRSEnabled: true,
 		Directives: []string{"SecRuleEngine On", "Include @owasp_crs/*.conf"},
 	}, cfg.HTTP.Middlewares["waf"].Coraza)
+}
+
+func TestHTTPCache_decode(t *testing.T) {
+	timeout := ptypes.Duration(2 * time.Second)
+	expected := &dynamic.HTTPCache{
+		Store:                 "files",
+		MaxTTL:                ptypes.Duration(10 * time.Minute),
+		DefaultTTL:            ptypes.Duration(30 * time.Second),
+		ExcludedResponseCodes: []string{"500-599"},
+		Key:                   &dynamic.HTTPCacheKey{SortQuery: true, IgnoredQueryParams: []string{"utm_source"}},
+		PerUser:               &dynamic.HTTPCachePerUser{Headers: []string{"Authorization"}},
+		Lock:                  &dynamic.HTTPCacheLock{Timeout: &timeout},
+	}
+
+	t.Run("labels", func(t *testing.T) {
+		cfg, err := DecodeConfiguration(map[string]string{
+			"traefik.http.middlewares.api.httpcache.store":                  "files",
+			"traefik.http.middlewares.api.httpcache.maxttl":                 "10m",
+			"traefik.http.middlewares.api.httpcache.defaultttl":             "30s",
+			"traefik.http.middlewares.api.httpcache.excludedresponsecodes":  "500-599",
+			"traefik.http.middlewares.api.httpcache.key.sortquery":          "true",
+			"traefik.http.middlewares.api.httpcache.key.ignoredqueryparams": "utm_source",
+			"traefik.http.middlewares.api.httpcache.peruser.headers":        "Authorization",
+			"traefik.http.middlewares.api.httpcache.lock.timeout":           "2s",
+			"traefik.http.middlewares.empty.httpcache":                      "true",
+		})
+		require.NoError(t, err)
+
+		assert.Equal(t, expected, cfg.HTTP.Middlewares["api"].HTTPCache)
+		assert.Equal(t, &dynamic.HTTPCache{}, cfg.HTTP.Middlewares["empty"].HTTPCache)
+	})
+
+	t.Run("file", func(t *testing.T) {
+		cfg := &dynamic.Configuration{}
+		require.NoError(t, file.DecodeContent(`
+http:
+  middlewares:
+    api:
+      httpCache:
+        store: files
+        maxTtl: 10m
+        defaultTtl: 30s
+        excludedResponseCodes: ["500-599"]
+        key:
+          sortQuery: true
+          ignoredQueryParams: [utm_source]
+        perUser:
+          headers: [Authorization]
+        lock:
+          timeout: 2s
+`, ".yaml", cfg))
+
+		assert.Equal(t, expected, cfg.HTTP.Middlewares["api"].HTTPCache)
+	})
 }
