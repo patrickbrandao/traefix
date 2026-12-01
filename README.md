@@ -1,14 +1,84 @@
-# Traefix
+<p align="center">
+  <img alt="Traefix" title="Traefix" src="docs/traefix/traefix-logo.png" width="260">
+</p>
 
-O **Traefix** é um fork do [Traefik Proxy](https://github.com/traefik/traefik) mantido em
-`github.com/patrickbrandao/traefix`. Ele faz tudo o que o Traefik faz e acrescenta recursos de
-**segurança**, **alta disponibilidade** e **desempenho**: impressão digital dos clientes, WAF embutido,
-certificados compartilhados entre servidores, uma malha que liga vários servidores sem rede overlay,
-satélites atrás de NAT e cache HTTP.
+<h1 align="center">Traefix</h1>
 
-Este começo do README explica cada mudança do Traefix para quem não vive de proxy reverso, com
-desenhos e exemplos de `docker run`. A documentação original do Traefik continua logo abaixo, em
-[Traefik (projeto original)](#traefik-projeto-original).
+<p align="center">
+  <strong>Proxy reverso e balanceador de carga com impressão digital dos clientes, WAF embutido,<br/>
+  cluster de certificados, malha entre servidores, satélites atrás de NAT e cache HTTP.</strong>
+</p>
+
+<p align="center">
+  <a href="https://hub.docker.com/r/tmsoftbrasil/traefix"><img alt="Docker" src="https://img.shields.io/badge/docker-tmsoftbrasil%2Ftraefix-2496ED?logo=docker&logoColor=white"></a>
+  <img alt="Arquiteturas" src="https://img.shields.io/badge/arch-amd64%20%7C%20arm64-555">
+  <img alt="Base" src="https://img.shields.io/badge/base-Traefik%20v3.8-24A1C1">
+  <a href="LICENSE.md"><img alt="Licença" src="https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg"></a>
+  <a href="https://infopage.traefix.tmsoft.com.br"><img alt="Infopage" src="https://img.shields.io/badge/demo-infopage-6DB33F"></a>
+</p>
+
+---
+
+O **Traefix** é um fork do [Traefik Proxy](https://github.com/traefik/traefik). Tudo o que o Traefik faz
+continua funcionando do mesmo jeito (os mesmos providers, labels, arquivos de configuração e painel), e o
+Traefix acrescenta recursos de **segurança**, **alta disponibilidade** e **desempenho** que o oficial não
+tem ou que só existem na versão paga.
+
+Quem já usa o Traefik troca a imagem por `tmsoftbrasil/traefix` e continua com a mesma configuração; os
+recursos novos só entram em ação quando ligados.
+
+## O que o Traefix acrescenta
+
+| Recurso | Para que serve | Capítulo |
+|:--------|:---------------|:--------:|
+| **Impressão digital (JA3, JA4, JA4H, JA4T, Akamai h2)** | Saber qual programa está do outro lado, mesmo quando ele mente no `User-Agent`; em h1, h2, h2c e h3 | [3](#3--impressão-digital-dos-clientes-fingerprint) |
+| **Matchers e `fingerprintList`** | Rotear, bloquear ou liberar clientes pela impressão digital | [4](#4--usando-a-impressão-digital-regras-listas-e-logs) |
+| **`forwardAuth` com `failOpen`** | O site continua no ar quando o serviço de autenticação cai | [5](#5--forwardauth-que-não-derruba-o-site-fail-open) |
+| **WAF Coraza + OWASP CRS embutidos** | Barrar SQL injection, XSS e varreduras sem plugin nem WASM | [6](#6--waf-coraza-embutido) |
+| **`rateLimit` com Valkey, Sentinel e `ipv4Subnet`** | Um limite por visitante, por rede ou por chave, somado entre servidores | [7](#7--rate-limit-um-limite-de-pedidos-por-visitante) |
+| **`certStore`** | Certificados em `acme.json`, em diretórios `.pem` por domínio ou no Valkey | [8](#8--onde-os-certificados-ficam-guardados) |
+| **Cluster de certificados** | Vários Traefix, um pedido só à CA, desafio HTTP-01 em qualquer servidor | [9](#9--cluster-vários-traefix-dividindo-os-certificados) |
+| **Malha entre servidores** | Uma requisição que chega ao servidor errado é entregue ao certo, sem overlay nem VPN | [10](#10--malha-entre-servidores) |
+| **Satélite atrás de NAT** | Publicar um servidor de casa ou atrás de CGNAT sem abrir porta | [11](#11--satélite-atrás-de-nat) |
+| **Cache HTTP (`httpCache`)** | Respostas repetidas saem da RAM; pedidos simultâneos viram um só ao backend | [12](#12--cache-http) |
+| **Infopage** | Uma página que mostra tudo o que o Traefix mediu do visitante | [13](#13--infopage-veja-o-que-o-traefix-enxerga) |
+| **Métricas novas** | `traefik_fingerprint_*`, `traefik_waf_*`, `traefik_mesh_*`, `traefik_cache_*` e outras | [14](#14--métricas) |
+
+## Início rápido
+
+Para subir o Traefix com HTTPS automático num servidor com Docker, execute:
+
+```Bash
+docker network create -d bridge network_public 2>/dev/null;
+mkdir -p /storage/traefix/letsencrypt;
+
+docker run \
+    -d --restart=always \
+    --name traefix \
+    --network network_public \
+    -p 80:80/tcp -p 443:443/tcp -p 443:443/udp \
+    -v /var/run/docker.sock:/var/run/docker.sock:ro \
+    -v /storage/traefix/letsencrypt:/letsencrypt \
+    tmsoftbrasil/traefix:latest \
+        --entrypoints.web.address=:80 \
+        --entrypoints.websecure.address=:443 \
+        --entrypoints.websecure.http3=true \
+        --entrypoints.websecure.fingerprint=true \
+        --providers.docker=true \
+        --providers.docker.exposedbydefault=false \
+        --certificatesresolvers.letsencrypt.acme.email=admin@seudominio.com.br \
+        --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json \
+        --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web;
+```
+
+O capítulo 2 traz a versão completa, com logs, painel, arquivos de configuração e um site de exemplo.
+
+## Como ler este README
+
+Cada capítulo explica um recurso para quem não vive de proxy reverso: primeiro a ideia, com uma
+comparação e um desenho, depois os argumentos ou labels prontos para copiar, e por fim os cuidados. Os
+exemplos partem do `docker run` do capítulo 2 e acrescentam linhas a ele. A referência completa de cada
+opção fica na documentação em [`docs/content/`](docs/content/), indicada no fim de cada capítulo.
 
 Capítulos:
 
@@ -27,6 +97,8 @@ Capítulos:
 13. [Infopage: veja o que o Traefix enxerga](#13--infopage-veja-o-que-o-traefix-enxerga)
 14. [Métricas](#14--métricas)
 15. [Versões, imagens e manutenção do fork](#15--versões-imagens-e-manutenção-do-fork)
+16. [Compilando a partir do código](#16--compilando-a-partir-do-código)
+17. [Licença e créditos](#17--licença-e-créditos)
 
 ## 1 – O que é um proxy reverso e onde o Traefix entra
 
@@ -1104,167 +1176,63 @@ curl -s http://127.0.0.1:8081/metrics | grep ^traefik_cache_requests_total;
 Os detalhes técnicos de cada recurso (arquivos, ganchos no código do Traefik) ficam no
 [TRAEFIX.md](TRAEFIX.md).
 
----
+## 16 – Compilando a partir do código
 
-# Traefik (projeto original)
+O Go exigido está no [`go.mod`](go.mod). Para compilar o binário na sua máquina (a WebUI é gerada
+num container, então o Docker precisa estar de pé), execute:
 
-O texto a seguir é o README do Traefik oficial, sem alterações.
-
-
-<p align="center">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/content/assets/img/traefik.logo-dark.png">
-      <source media="(prefers-color-scheme: light)" srcset="docs/content/assets/img/traefik.logo.png">
-      <img alt="Traefik" title="Traefik" src="docs/content/assets/img/traefik.logo.png">
-    </picture>
-</p>
-
-[![Docs](https://img.shields.io/badge/docs-current-brightgreen.svg)](https://doc.traefik.io/traefik)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/traefik/traefik/blob/master/LICENSE.md)
-[![Join the community support forum at https://community.traefik.io/](https://img.shields.io/badge/style-register-green.svg?style=social&label=Discourse)](https://community.traefik.io/)
-[![Twitter](https://img.shields.io/twitter/follow/traefik.svg?style=social)](https://twitter.com/intent/follow?screen_name=traefik)
-
-Traefik (pronounced _traffic_) is a modern HTTP reverse proxy and load balancer that makes deploying microservices easy.
-Traefik integrates with your existing infrastructure components ([Docker](https://www.docker.com/), [Swarm mode](https://docs.docker.com/engine/swarm/), [Kubernetes](https://kubernetes.io), [Consul](https://www.consul.io/), [Etcd](https://coreos.com/etcd/), [Rancher v2](https://rancher.com), [Amazon ECS](https://aws.amazon.com/ecs), ...) and configures itself automatically and dynamically.
-Pointing Traefik at your orchestrator should be the _only_ configuration step you need.
-
----
-
-. **[Overview](#overview)** .
-**[Features](#features)** .
-**[Supported backends](#supported-backends)** .
-**[Quickstart](#quickstart)** .
-**[Web UI](#web-ui)** .
-**[Documentation](#documentation)** .
-
-. **[Support](#support)** .
-**[Release cycle](#release-cycle)** .
-**[Contributing](#contributing)** .
-**[Maintainers](#maintainers)** .
-**[Credits](#credits)** .
-
----
-
-:warning: When migrating to a new major version of Traefik, please refer to the [migration guide](https://doc.traefik.io/traefik/migrate/v2-to-v3/) to ensure a smooth transition and to be aware of any breaking changes.
-
-
-## Overview
-
-Imagine that you have deployed a bunch of microservices with the help of an orchestrator (like Swarm or Kubernetes) or a service registry (like etcd or consul).
-Now you want users to access these microservices, and you need a reverse proxy.
-
-Traditional reverse-proxies require that you configure _each_ route that will connect paths and subdomains to _each_ microservice. 
-In an environment where you add, remove, kill, upgrade, or scale your services _many_ times a day, the task of keeping the routes up to date becomes tedious. 
-
-**This is when Traefik can help you!**
-
-Traefik listens to your service registry/orchestrator API and instantly generates the routes so your microservices are connected to the outside world -- without further intervention from your part. 
-
-**Run Traefik and let it do the work for you!** 
-_(But if you'd rather configure some of your routes manually, Traefik supports that too!)_
-
-![Architecture](docs/content/assets/img/traefik-architecture.png)
-
-## Features
-
-- Continuously updates its configuration (No restarts!)
-- Supports multiple load balancing algorithms
-- Provides HTTPS to your microservices by leveraging [Let's Encrypt](https://letsencrypt.org) (wildcard certificates support)
-- Circuit breakers, retry
-- See the magic through its clean web UI
-- WebSocket, HTTP/2, gRPC ready
-- Provides metrics (Rest, Prometheus, Datadog, Statsd, InfluxDB 2.X)
-- Keeps access logs (JSON, CLF)
-- Fast
-- Exposes a Rest API
-- Packaged as a single binary file (made with :heart: with go) and available as an [official](https://hub.docker.com/r/traefik/traefik/) docker image
-
-## Supported Backends
-
-- [Docker](https://doc.traefik.io/traefik/providers/docker/) / [Swarm mode](https://doc.traefik.io/traefik/providers/docker/)
-- [Kubernetes](https://doc.traefik.io/traefik/providers/kubernetes-crd/)
-- [ECS](https://doc.traefik.io/traefik/providers/ecs/)
-- [File](https://doc.traefik.io/traefik/providers/file/)
-
-## Quickstart
-
-To get your hands on Traefik, you can use the [5-Minute Quickstart](https://doc.traefik.io/traefik/getting-started/quick-start/) in our documentation (you will need Docker).
-
-## Web UI
-
-You can access the simple HTML frontend of Traefik.
-
-![Web UI Providers](docs/content/assets/img/webui-dashboard.png)
-
-## Documentation
-
-You can find the complete documentation of Traefik v3 at [https://doc.traefik.io/traefik/](https://doc.traefik.io/traefik/).
-
-## Support
-
-To get community support, you can:
-
-- join the Traefik community forum: [![Join the chat at https://community.traefik.io/](https://img.shields.io/badge/style-register-green.svg?style=social&label=Discourse)](https://community.traefik.io/)
-
-If you need commercial support, please contact [Traefik.io](https://traefik.io) by mail: <mailto:support@traefik.io>.
-
-## Download
-
-- Grab the latest binary from the [releases](https://github.com/traefik/traefik/releases) page and run it with the [sample configuration file](https://raw.githubusercontent.com/traefik/traefik/master/traefik.sample.toml):
-
-```shell
-./traefik --configFile=traefik.toml
+```Bash
+git clone https://github.com/patrickbrandao/traefix.git;
+cd traefix;
+make binary;
+./dist/*/*/traefik version;
 ```
 
-- Or use the official tiny Docker image and run it with the [sample configuration file](https://raw.githubusercontent.com/traefik/traefik/master/traefik.sample.toml):
+Para gerar a imagem multi-arquitetura (`linux/amd64` e `linux/arm64`) sem depender de nada além do
+Docker, use o `Dockerfile.traefix`, que compila a WebUI e o Go dentro do build:
 
-```shell
-docker run -d -p 8080:8080 -p 80:80 -v $PWD/traefik.toml:/etc/traefik/traefik.toml traefik
+```Bash
+docker buildx build -f Dockerfile.traefix \
+    --platform linux/amd64,linux/arm64 \
+    -t seu-usuario/traefix:dev --push .;
 ```
 
-- Or get the sources:
+Os testes seguem os do Traefik, mais os de ponta a ponta do Traefix:
 
-```shell
-git clone https://github.com/traefik/traefik
+```Bash
+make test-unit;
+scripts/traefix/e2e-cluster.sh;
+scripts/traefix/e2e-mesh.sh;
+scripts/traefix/e2e-satellite.sh;
 ```
 
-## Introductory Videos
+O `e2e-cluster.sh` precisa do `redis-server` e do Pebble
+(`go install github.com/letsencrypt/pebble/v2/cmd/pebble@latest`); o `e2e-satellite.sh` usa namespaces
+de rede e `iptables` no Linux e, fora dele, roda num container privilegiado do Docker.
 
-You can find high level and deep dive videos on [videos.traefik.io](https://videos.traefik.io).
+Onde fica o código do Traefix dentro do repositório:
 
-## Maintainers
+| Caminho | Conteúdo |
+|:--------|:---------|
+| `pkg/fingerprint/` | JA3, JA4, JA4H, JA4T, Akamai h2, QUIC e exportação |
+| `pkg/middlewares/coraza/` | WAF Coraza |
+| `pkg/middlewares/httpcache/`, `pkg/cache/` | Cache HTTP |
+| `pkg/cluster/` | Cluster no Valkey: nós, travas e eventos |
+| `pkg/mesh/` | Malha entre servidores e satélites |
+| `pkg/provider/acme/store_*.go`, `coordinator.go` | `certStore` e eleição dos pedidos à CA |
+| `scripts/traefix/` | Build, deploy e testes de ponta a ponta |
+| `infopage/` | Página que mostra o que o Traefix mediu |
 
-We are strongly promoting a philosophy of openness and sharing, and firmly standing against the elitist closed approach. Being part of the core team should be accessible to anyone who is motivated and want to be part of that journey!
-This [document](docs/content/contributing/maintainers-guidelines.md) describes how to be part of the [maintainers' team](docs/content/contributing/maintainers.md) as well as various responsibilities and guidelines for Traefik maintainers.
-You can also find more information on our process to review pull requests and manage issues [in this document](https://github.com/traefik/contributors-guide/blob/master/issue_triage.md).
+## 17 – Licença e créditos
 
-## Contributing
+O Traefix é distribuído sob a mesma [licença MIT](LICENSE.md) do Traefik. Ele é um fork do
+[Traefik](https://github.com/traefik/traefik), de Containous SAS e Traefik Labs, a quem pertence o
+núcleo do proxy; a documentação oficial do Traefik, em [doc.traefik.io](https://doc.traefik.io/traefik),
+continua valendo para tudo o que não é exclusivo do Traefix.
 
-If you'd like to contribute to the project, refer to the [contributing documentation](CONTRIBUTING.md).
+O binário inclui o [OWASP Coraza](https://github.com/corazawaf/coraza) e o
+[OWASP Core Rule Set](https://coreruleset.org), sob a licença Apache 2.0. A lista completa de
+terceiros está no [NOTICE](NOTICE).
 
-Please note that this project is released with a [Contributor Code of Conduct](CODE_OF_CONDUCT.md).
-By participating in this project, you agree to abide by its terms.
-
-## Release Cycle
-
-- We usually release 3/4 new versions (e.g. 1.1.0, 1.2.0, 1.3.0) per year.
-- Release Candidates are available before the release (e.g. 1.1.0-rc1, 1.1.0-rc2, 1.1.0-rc3, 1.1.0-rc4, before 1.1.0).
-- Bug-fixes (e.g. 1.1.1, 1.1.2, 1.2.1, 1.2.3) are released as needed (no additional features are delivered in those versions, bug-fixes only).
-
-Each version is supported until the next one is released (e.g. 1.1.x will be supported until 1.2.0 is out).
-
-We use [Semantic Versioning](https://semver.org/).
-
-## Mailing Lists
-
-- General announcements, new releases: mail at news+subscribe@traefik.io or on [the online viewer](https://groups.google.com/a/traefik.io/forum/#!forum/news).
-- Security announcements: mail at security+subscribe@traefik.io or on [the online viewer](https://groups.google.com/a/traefik.io/forum/#!forum/security).
-
-## Credits
-
-Kudos to [Peka](https://www.instagram.com/pierroks/) for his awesome work on the gopher's logo!
-
-The gopher's logo of Traefik is licensed under the Creative Commons 3.0 Attributions license.
-
-The gopher's logo of Traefik was inspired by the gopher stickers made by [Takuya Ueda](https://twitter.com/tenntenn).
-The original Go gopher was designed by [Renee French](https://reneefrench.blogspot.com/).
+O Traefix não é afiliado à Traefik Labs; "Traefik" é marca dos seus donos e aparece aqui só para
+indicar a origem do código.
