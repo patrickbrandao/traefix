@@ -47,10 +47,6 @@ const (
 	labelMiddleware = "middleware"
 )
 
-// otlpSecondsUnit is a variable, not a constant, so that the upstream newOTLPHistogramFrom keeps receiving a unit
-// unparam does not see as always the same.
-var otlpSecondsUnit = "s"
-
 // traefixRegistry is the part of Registry holding the Traefix metrics.
 //
 //nolint:interfacebloat // It gathers the metrics of every Traefix feature behind the single line the upstream Registry embeds.
@@ -325,26 +321,26 @@ func newInfluxDB2TraefixMetrics(store *influx.Influx) traefixMetrics {
 func newOTLPTraefixMetrics(meter metric.Meter) traefixMetrics {
 	m := traefixMetrics{
 		fingerprintExportRecords: newOTLPCounterFrom(meter, fingerprintExportRecordsName,
-			"How many connection fingerprint records were queued for export, partitioned by entrypoint and type."),
+			"How many connection fingerprint records were queued for export, partitioned by entrypoint and type.", "1"),
 		fingerprintExportDropped: newOTLPCounterFrom(meter, fingerprintExportDroppedName,
-			"How many connection fingerprint records were dropped, partitioned by entrypoint and reason."),
+			"How many connection fingerprint records were dropped, partitioned by entrypoint and reason.", "1"),
 		fingerprintExportBatches: newOTLPCounterFrom(meter, fingerprintExportBatchesName,
-			"How many batches of connection fingerprint records were sent, partitioned by entrypoint and response code."),
+			"How many batches of connection fingerprint records were sent, partitioned by entrypoint and response code.", "1"),
 		fingerprintExportQueueRecords: newOTLPGaugeFrom(meter, fingerprintExportQueueRecordsName,
 			"How many connection fingerprint records are waiting to be sent, partitioned by entrypoint.", "1"),
 		fingerprintCaptureTruncated: newOTLPCounterFrom(meter, fingerprintCaptureTruncatedName,
-			"How many connection captures were cut at their size limit, partitioned by entrypoint and part."),
+			"How many connection captures were cut at their size limit, partitioned by entrypoint and part.", "1"),
 		forwardAuthFailOpen: newOTLPCounterFrom(meter, forwardAuthFailOpenName,
-			"How many requests a forwardAuth middleware let through after an authentication server failure, partitioned by middleware and reason."),
+			"How many requests a forwardAuth middleware let through after an authentication server failure, partitioned by middleware and reason.", "1"),
 		wafRequests: newOTLPCounterFrom(meter, wafRequestsName,
-			"How many requests a Coraza middleware processed, partitioned by middleware and result."),
+			"How many requests a Coraza middleware processed, partitioned by middleware and result.", "1"),
 		wafRuleMatches: newOTLPCounterFrom(meter, wafRuleMatchesName,
-			"How many times the rules with a message of a Coraza middleware matched, partitioned by middleware and rule identifier."),
+			"How many times the rules with a message of a Coraza middleware matched, partitioned by middleware and rule identifier.", "1"),
 	}
 	m.fingerprintExportSend, _ = NewHistogramWithScale(newOTLPHistogramFrom(meter, fingerprintExportSendName,
-		"How long it took to send a batch of connection fingerprint records, partitioned by entrypoint.", otlpSecondsUnit), time.Second)
+		"How long it took to send a batch of connection fingerprint records, partitioned by entrypoint."), time.Second)
 	m.wafDuration, _ = NewHistogramWithScale(newOTLPHistogramFrom(meter, wafDurationName,
-		"How long a Coraza middleware took to process a request, without the next handlers, partitioned by middleware.", otlpSecondsUnit), time.Second)
+		"How long a Coraza middleware took to process a request, without the next handlers, partitioned by middleware."), time.Second)
 	m.cluster = newOTLPClusterMetrics(meter)
 	m.mesh = newOTLPMeshMetrics(meter)
 	m.cache = newOTLPCacheMetrics(meter)

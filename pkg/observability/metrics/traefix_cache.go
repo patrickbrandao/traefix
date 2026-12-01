@@ -135,9 +135,9 @@ func newInfluxDB2CacheMetrics(store *influx.Influx) cacheMetrics {
 
 func newOTLPCacheMetrics(meter metric.Meter) cacheMetrics {
 	return cacheMetrics{
-		requests:  newOTLPCounterFrom(meter, cacheRequestsName, cacheRequestsHelp),
+		requests:  newOTLPCounterFrom(meter, cacheRequestsName, cacheRequestsHelp, "1"),
 		bytes:     newOTLPGaugeFrom(meter, cacheBytesName, cacheBytesHelp, "By"),
 		objects:   newOTLPGaugeFrom(meter, cacheObjectsName, cacheObjectsHelp, "1"),
-		evictions: newOTLPCounterFrom(meter, cacheEvictionsName, cacheEvictionsHelp),
+		evictions: newOTLPCounterFrom(meter, cacheEvictionsName, cacheEvictionsHelp, "1"),
 	}
 }

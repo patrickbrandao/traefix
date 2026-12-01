@@ -283,11 +283,11 @@ func newOTLPMeshMetrics(meter metric.Meter) meshMetrics {
 		linkUp:  newOTLPGaugeFrom(meter, meshLinkUpName, meshLinkUpHelp, "1"),
 		linkRTT: newOTLPGaugeFrom(meter, meshLinkRTTName, meshLinkRTTHelp, "s"),
 
-		requests: newOTLPCounterFrom(meter, meshRequestsName, meshRequestsHelp),
-		received: newOTLPCounterFrom(meter, meshReceivedName, meshReceivedHelp),
+		requests: newOTLPCounterFrom(meter, meshRequestsName, meshRequestsHelp, "1"),
+		received: newOTLPCounterFrom(meter, meshReceivedName, meshReceivedHelp, "1"),
 		routes:   newOTLPGaugeFrom(meter, meshRoutesName, meshRoutesHelp, "1"),
 		exported: newOTLPGaugeFrom(meter, meshExportedName, meshExportedHelp, "1"),
-		packets:  newOTLPCounterFrom(meter, meshPacketsName, meshPacketsHelp),
+		packets:  newOTLPCounterFrom(meter, meshPacketsName, meshPacketsHelp, "1"),
 		mismatch: newOTLPGaugeFrom(meter, meshMismatchName, meshMismatchHelp, "1"),
 
 		satellites: newOTLPGaugeFrom(meter, meshSatellitesName, meshSatellitesHelp, "1"),

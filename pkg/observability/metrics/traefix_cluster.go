@@ -202,10 +202,10 @@ func newOTLPClusterMetrics(meter metric.Meter) clusterMetrics {
 	return clusterMetrics{
 		redisUp:          newOTLPGaugeFrom(meter, clusterRedisUpName, clusterRedisUpHelp, "1"),
 		nodes:            newOTLPGaugeFrom(meter, clusterNodesName, clusterNodesHelp, "1"),
-		elections:        newOTLPCounterFrom(meter, acmeClusterElectionsName, acmeClusterElectionsHelp),
-		issuances:        newOTLPCounterFrom(meter, acmeClusterIssuancesName, acmeClusterIssuancesHelp),
-		challengeLookups: newOTLPCounterFrom(meter, acmeClusterChallengeLookupsName, acmeClusterChallengeLookupsHelp),
+		elections:        newOTLPCounterFrom(meter, acmeClusterElectionsName, acmeClusterElectionsHelp, "1"),
+		issuances:        newOTLPCounterFrom(meter, acmeClusterIssuancesName, acmeClusterIssuancesHelp, "1"),
+		challengeLookups: newOTLPCounterFrom(meter, acmeClusterChallengeLookupsName, acmeClusterChallengeLookupsHelp, "1"),
 		configMismatch:   newOTLPGaugeFrom(meter, acmeClusterConfigMismatchName, acmeClusterConfigMismatchHelp, "1"),
-		storeWrites:      newOTLPCounterFrom(meter, acmeStoreWritesName, acmeStoreWritesHelp),
+		storeWrites:      newOTLPCounterFrom(meter, acmeStoreWritesName, acmeStoreWritesHelp, "1"),
 	}
 }
