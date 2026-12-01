@@ -49,6 +49,7 @@ As bibliotecas que o fingerprint usa são forks com o prefixo `traefix-`, ligado
   Requer os secrets `DOCKERHUB_USERNAME` e `DOCKERHUB_TOKEN` no repositório.
 - Local: `scripts/traefix/docker-build.sh` (requer `docker login`).
 - Build auto-contido em `Dockerfile.traefix` (compila WebUI + Go).
+- Na imagem, o binário é `/traefix` (entrypoint); `/traefik` é um link simbólico para ele.
 
 ## Deploy rápido no servidor de testes
 
@@ -59,8 +60,8 @@ scripts/traefix/deploy-dev.sh logs       # segue os logs
 WEBUI=1 scripts/traefix/deploy-dev.sh    # recompila a WebUI também
 ```
 
-O container do servidor monta o binário enviado em `/traefik` (bind mount); detalhes do
-servidor em `.private/` (fora do git).
+O container do servidor monta o binário enviado em `/traefix` (bind mount, criado ao recriar o container com
+o arquivo já presente); detalhes do servidor em `.private/` (fora do git).
 
 ## Recursos de segurança
 

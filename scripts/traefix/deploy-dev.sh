@@ -2,8 +2,8 @@
 # Deploy rápido do Traefix no servidor de testes.
 #
 # Compila o binário linux/amd64 localmente, envia via rsync (delta + compressão)
-# para $DEPLOY_DIR/traefik e reinicia o container, que monta esse arquivo em
-# /traefik (bind mount criado por /storage/traefix-app/run.sh no servidor).
+# para $DEPLOY_DIR/traefix e reinicia o container, que monta esse arquivo em
+# /traefix (bind mount criado pelo setup-902 do servidor quando o arquivo já existe).
 #
 #   scripts/traefix/deploy-dev.sh            # build + deploy
 #   WEBUI=1 scripts/traefix/deploy-dev.sh    # força rebuild da WebUI
@@ -25,10 +25,12 @@ D="$DEPLOY_DIR"
 
 restart() { # $1 = versão esperada (opcional)
   "${SSH[@]}" "set -e
+    docker inspect -f '{{range .Mounts}}{{println .Destination}}{{end}}' $C | grep -qx /traefix || {
+      echo 'FALHOU: o container não monta /traefix; recrie com bash /root/setup-902-docker-traefik-app.sh'; exit 1; }
     docker restart -t 5 $C >/dev/null
     for i in \$(seq 1 20); do
       if [ \"\$(docker inspect -f '{{.State.Running}}' $C)\" = true ]; then
-        v=\$(docker exec $C /traefik version 2>/dev/null | awk '/^Version/{print \$2}')
+        v=\$(docker exec $C /traefix version 2>/dev/null | awk '/^Version/{print \$2}')
         [ -z \"$1\" ] || [ \"\$v\" = \"$1\" ] && { sleep 1; docker inspect -f '{{.State.Running}}' $C | grep -q true && { echo \"OK: \$v\"; exit 0; }; }
       fi
       sleep 0.5
@@ -41,8 +43,8 @@ case "${1:-deploy}" in
     exec "${SSH[@]}" "docker logs -f --tail 50 $C"
     ;;
   rollback)
-    echo ">> rollback para $D/traefik.prev"
-    "${SSH[@]}" "cp -f $D/traefik.prev $D/traefik.tmp && mv -f $D/traefik.tmp $D/traefik"
+    echo ">> rollback para $D/traefix.prev"
+    "${SSH[@]}" "cp -f $D/traefix.prev $D/traefix.tmp && mv -f $D/traefix.tmp $D/traefix"
     restart ""
     exit
     ;;
@@ -73,8 +75,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w \
   -o dist/deploy/traefik ./cmd/traefik
 
 echo ">> rsync"
-"${SSH[@]}" "mkdir -p $D && [ ! -f $D/traefik ] || cp -f $D/traefik $D/traefik.prev"
-rsync -az -e "ssh ${SSH_OPTS[*]}" dist/deploy/traefik "$DEPLOY_USER@$DEPLOY_HOST:$D/traefik"
+"${SSH[@]}" "mkdir -p $D && [ ! -f $D/traefix ] || cp -f $D/traefix $D/traefix.prev"
+rsync -az -e "ssh ${SSH_OPTS[*]}" dist/deploy/traefik "$DEPLOY_USER@$DEPLOY_HOST:$D/traefix"
 
 echo ">> restart $C"
 restart "$VERSION"

@@ -49,7 +49,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # ---------- Runtime ----------
 FROM alpine:3.24
 RUN apk add --no-cache --no-progress ca-certificates tzdata
-COPY --from=builder /out/traefik /traefik
+COPY --from=builder /out/traefik /traefix
+# Keeps the upstream path working (docker exec, --entrypoint, bind mounts).
+RUN ln -s traefix /traefik
 COPY LICENSE.md NOTICE /usr/share/licenses/traefix/
 ARG VERSION=dev
 ARG REVISION=unknown
@@ -64,4 +66,4 @@ LABEL org.opencontainers.image.title="traefix" \
       org.opencontainers.image.base.name="docker.io/library/alpine:3.24"
 EXPOSE 80
 VOLUME ["/tmp"]
-ENTRYPOINT ["/traefik"]
+ENTRYPOINT ["/traefix"]

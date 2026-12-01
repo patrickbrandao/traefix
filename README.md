@@ -161,7 +161,7 @@ docker run \
 Para conferir a versão do binário dentro do container, execute:
 
 ```Bash
-docker exec traefix /traefik version;
+docker exec traefix /traefix version;
     # Version:      v3.8.0-rc.3-traefix.1-1-g081a992ba
 ```
 
