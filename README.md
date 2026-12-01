@@ -18,14 +18,15 @@ Capítulos:
 4. [Usando a impressão digital: regras, listas e logs](#4--usando-a-impressão-digital-regras-listas-e-logs)
 5. [forwardAuth que não derruba o site (fail-open)](#5--forwardauth-que-não-derruba-o-site-fail-open)
 6. [WAF Coraza embutido](#6--waf-coraza-embutido)
-7. [Onde os certificados ficam guardados](#7--onde-os-certificados-ficam-guardados)
-8. [Cluster: vários Traefix dividindo os certificados](#8--cluster-vários-traefix-dividindo-os-certificados)
-9. [Malha entre servidores](#9--malha-entre-servidores)
-10. [Satélite atrás de NAT](#10--satélite-atrás-de-nat)
-11. [Cache HTTP](#11--cache-http)
-12. [Infopage: veja o que o Traefix enxerga](#12--infopage-veja-o-que-o-traefix-enxerga)
-13. [Métricas](#13--métricas)
-14. [Versões, imagens e manutenção do fork](#14--versões-imagens-e-manutenção-do-fork)
+7. [Rate limit: um limite de pedidos por visitante](#7--rate-limit-um-limite-de-pedidos-por-visitante)
+8. [Onde os certificados ficam guardados](#8--onde-os-certificados-ficam-guardados)
+9. [Cluster: vários Traefix dividindo os certificados](#9--cluster-vários-traefix-dividindo-os-certificados)
+10. [Malha entre servidores](#10--malha-entre-servidores)
+11. [Satélite atrás de NAT](#11--satélite-atrás-de-nat)
+12. [Cache HTTP](#12--cache-http)
+13. [Infopage: veja o que o Traefix enxerga](#13--infopage-veja-o-que-o-traefix-enxerga)
+14. [Métricas](#14--métricas)
+15. [Versões, imagens e manutenção do fork](#15--versões-imagens-e-manutenção-do-fork)
 
 ## 1 – O que é um proxy reverso e onde o Traefix entra
 
@@ -141,7 +142,7 @@ docker run \
 a porta no firewall ou publique o painel por um router com autenticação.
 
 Para publicar um site atrás do Traefix, suba o container na mesma rede e com os labels. O exemplo usa
-o **infopage** (capítulo 12), que mostra o que o Traefix enxerga de você:
+o **infopage** (capítulo 13), que mostra o que o Traefix enxerga de você:
 
 ```Bash
 # Container de exemplo publicado pelo Traefix
@@ -332,7 +333,410 @@ melhor descobri-los antes de bloquear cliente pagante.
 
 Documentação: [coraza.md](docs/content/reference/routing-configuration/http/middlewares/coraza.md).
 
-## 7 – Onde os certificados ficam guardados
+## 7 – Rate limit: um limite de pedidos por visitante
+
+O **rate limit** é a **catraca** da portaria: cada visitante ganha um punhado de fichas, gasta uma a
+cada requisição, e as fichas voltam num ritmo fixo. Quem pede mais rápido do que as fichas voltam
+recebe `429 Too Many Requests` em vez de chegar ao backend. Serve para segurar robôs de raspagem,
+tentativas de senha em série e clientes com laço infinito, sem tirar o site do ar para os outros.
+
+O middleware é o `rateLimit` do Traefik oficial, com as correções e opções que o Traefix importou dos
+PRs abertos do oficial (Redis Sentinel, `denyOnError`, baldes que não expiram antes de encher). Três
+números controlam a catraca:
+
+- **`average`**: quantas requisições por `period` cada visitante pode fazer, em média; `0` desliga o limite;
+- **`period`**: a janela da média, `1s` por padrão; `average=30` com `period=1m` dá meia requisição por segundo;
+- **`burst`**: quantas fichas cabem no bolso, ou seja, quantas requisições seguidas passam de uma vez; o padrão é `1`.
+
+```mermaid
+sequenceDiagram
+    participant V as Visitante
+    participant T as Traefix rateLimit
+    participant B as Backend
+    Note over T: average 10 por segundo, burst 20
+    V->>T: 20 requisicoes de uma vez
+    T->>B: as 20 passam e o bolso esvazia
+    V->>T: requisicao 21 no mesmo instante
+    T-->>V: 429 com Retry-After 1
+    Note over T: uma ficha volta a cada 100 ms
+    V->>T: requisicao 22 depois de 100 ms
+    T->>B: passa
+```
+
+_legenda: o `burst` absorve o pico; depois dele, o visitante anda no ritmo do `average`._
+
+Quando falta só um instante para a próxima ficha (até metade do intervalo entre fichas), o Traefix
+segura a requisição esse instante (no máximo 500 ms) e a deixa passar. Quando falta mais, responde `429` com os cabeçalhos
+`Retry-After` (segundos) e `X-Retry-In` (o tempo exato).
+
+Para limitar a API a 10 requisições por segundo por IP, com picos de 20, coloque estes labels no container:
+
+```Bash
+    --label 'traefik.http.middlewares.api-limit.ratelimit.average=10' \
+    --label 'traefik.http.middlewares.api-limit.ratelimit.period=1s' \
+    --label 'traefik.http.middlewares.api-limit.ratelimit.burst=20' \
+    --label 'traefik.http.routers.api.middlewares=api-limit' \
+```
+
+Para limitar o formulário de login a 5 tentativas por minuto, crie um router só para ele, com
+prioridade maior que a do site:
+
+```Bash
+    --label "traefik.http.routers.login.rule=Host(\`app.$DOMAIN\`) && Path(\`/login\`)" \
+    --label 'traefik.http.routers.login.priority=1000' \
+    --label 'traefik.http.routers.login.entrypoints=websecure' \
+    --label 'traefik.http.routers.login.tls.certresolver=letsencrypt' \
+    --label 'traefik.http.routers.login.middlewares=login-limit' \
+    --label 'traefik.http.middlewares.login-limit.ratelimit.average=5' \
+    --label 'traefik.http.middlewares.login-limit.ratelimit.period=1m' \
+    --label 'traefik.http.middlewares.login-limit.ratelimit.burst=5' \
+```
+
+Para conferir, dispare 30 requisições ao mesmo tempo e conte as respostas:
+
+```Bash
+seq 1 30 | xargs -P 30 -I{} \
+    curl -s -o /dev/null -w '%{http_code}\n' https://api.seudominio.com.br/v1/produtos | sort | uniq -c;
+    #  20 200
+    #  10 429
+```
+
+Os números variam um pouco: as requisições que chegam depois de uma ficha voltar também passam.
+
+### Quem é "o visitante"
+
+Cada visitante tem o seu balde de fichas, e o `sourceCriterion` diz o que identifica o visitante. Só um
+critério vale por vez:
+
+| Critério | Label | Quando usar |
+|:---------|:------|:------------|
+| IP da conexão (padrão) | nenhum | O Traefix recebe o visitante direto |
+| IP no `X-Forwarded-For` | `ratelimit.sourcecriterion.ipstrategy.depth=1` | Há uma CDN ou outro proxy na frente, e o `forwardedHeaders.trustedIPs` do entrypoint confia nele |
+| Primeiro IP fora de uma lista | `ratelimit.sourcecriterion.ipstrategy.excludedips=10.0.0.0/8` | Há vários proxies na frente, em número variável, todos em redes conhecidas |
+| Rede IPv6 inteira | `ratelimit.sourcecriterion.ipstrategy.ipv6subnet=64` | Um visitante IPv6 troca de endereço dentro do mesmo `/64` |
+| Rede IPv4 inteira (Traefix) | `ratelimit.sourcecriterion.ipstrategy.ipv4subnet=24` | Um abusador espalha os pedidos por um bloco IPv4 (`/28`, `/24`) |
+| Cabeçalho da requisição | `ratelimit.sourcecriterion.requestheadername=X-Api-Key` | Limite por chave de API ou por usuário |
+| Nome do site | `ratelimit.sourcecriterion.requesthost=true` | Um limite total por domínio, somando todos os visitantes |
+
+Com o `fingerprint` ligado no entrypoint (capítulo 3), o Traefix coloca os cabeçalhos `X-Traefix-*`
+**antes** de qualquer middleware, então dá para limitar pela impressão digital do cliente em vez do IP.
+Um robô que troca de IP a cada pedido, mas sempre com o mesmo programa, cai no mesmo balde:
+
+```Bash
+    --label 'traefik.http.middlewares.bot-limit.ratelimit.average=50' \
+    --label 'traefik.http.middlewares.bot-limit.ratelimit.burst=100' \
+    --label 'traefik.http.middlewares.bot-limit.ratelimit.sourcecriterion.requestheadername=X-Traefix-Ja4' \
+    --label 'traefik.http.routers.api.middlewares=api-limit,bot-limit' \
+```
+
+**CUIDADO**: um JA4 é o mesmo para todos os visitantes com o mesmo navegador na mesma versão, então
+o limite por impressão digital precisa ser bem mais alto que o limite por IP. E requisições sem o
+cabeçalho (HTTP sem TLS, por exemplo) caem todas num balde só: use esse limite só em routers HTTPS.
+
+### Atrás de uma CDN ou de outro proxy
+
+Atrás de uma CDN (Cloudflare, por exemplo), todas as conexões chegam dos IPs da CDN, e o limite pelo IP
+da conexão juntaria todos os visitantes num balde só. O visitante de verdade está no `X-Forwarded-For`,
+que a CDN preenche. Dois passos:
+
+1. O entrypoint precisa **confiar** na CDN. Sem isso, o Traefix apaga o `X-Forwarded-For` que chega,
+   para ninguém forjar o próprio IP. Acrescente ao `docker run` do Traefix as redes da CDN:
+
+```Bash
+        --entrypoints.websecure.forwardedHeaders.trustedIPs=173.245.48.0/20,103.21.244.0/22 \
+```
+
+2. O `rateLimit` lê o IP pela posição no `X-Forwarded-For`, contada da direita. Com uma CDN só na
+   frente, o visitante é o último da lista, `depth=1`:
+
+```Bash
+    --label 'traefik.http.middlewares.cdn-limit.ratelimit.average=10' \
+    --label 'traefik.http.middlewares.cdn-limit.ratelimit.burst=20' \
+    --label 'traefik.http.middlewares.cdn-limit.ratelimit.sourcecriterion.ipstrategy.depth=1' \
+    --label 'traefik.http.middlewares.cdn-limit.ratelimit.sourcecriterion.ipstrategy.ipv6subnet=64' \
+    --label 'traefik.http.routers.api.middlewares=cdn-limit' \
+```
+
+Quando o número de proxies varia (uma CDN e às vezes um balanceador interno), use o `excludedIPs` no
+lugar do `depth`: o Traefix percorre o `X-Forwarded-For` da direita para a esquerda e usa o primeiro IP
+que **não** está na lista. Se todos estão na lista, usa o IP da conexão, desde que ele também não esteja:
+
+```Bash
+    --label 'traefik.http.middlewares.cdn-limit.ratelimit.sourcecriterion.ipstrategy.excludedips=173.245.48.0/20,103.21.244.0/22,10.0.0.0/8' \
+```
+
+O `depth` vence o `excludedIPs` quando os dois estão presentes, e o `ipv4Subnet` e o `ipv6Subnet` só
+valem com o `depth` ou com o IP da conexão; com o `excludedIPs` eles são ignorados.
+
+**CUIDADO**: quando o `X-Forwarded-For` não chega (o `trustedIPs` está errado, ou alguém acessa o
+servidor direto, sem passar pela CDN), o `depth` não acha IP nenhum, e **todos esses visitantes caem
+num balde só**. Feche no firewall o acesso direto às portas 80 e 443 para quem não é a CDN, ou crie
+um segundo limite pelo IP da conexão.
+
+### Por chave de API, por usuário e por domínio
+
+Numa API com chave, o limite justo é por cliente, não por IP: um cliente grande usa vários servidores,
+e vários clientes pequenos podem sair pelo mesmo IP. O `requestHeaderName` usa o valor de um
+cabeçalho como identidade:
+
+```Bash
+    --label 'traefik.http.middlewares.key-limit.ratelimit.average=600' \
+    --label 'traefik.http.middlewares.key-limit.ratelimit.period=1m' \
+    --label 'traefik.http.middlewares.key-limit.ratelimit.burst=50' \
+    --label 'traefik.http.middlewares.key-limit.ratelimit.sourcecriterion.requestheadername=X-Api-Key' \
+    --label 'traefik.http.routers.api.middlewares=key-limit' \
+```
+
+Para conferir, a chave `cliente-a` esgota o seu balde e a `cliente-b` continua passando:
+
+```Bash
+seq 1 80 | xargs -P 80 -I{} \
+    curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Api-Key: cliente-a' https://api.seudominio.com.br/v1/produtos | sort | uniq -c;
+    #  50 200
+    #  30 429
+
+curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Api-Key: cliente-b' https://api.seudominio.com.br/v1/produtos;
+    # 200
+```
+
+**CUIDADO**: o Traefix não confere se a chave existe; quem confere é o backend. Um abusador que
+inventa uma chave nova a cada pedido ganha um balde novo a cada pedido. Por isso, encadeie o limite
+por chave com um limite por IP (`routers.api.middlewares=por-ip,key-limit`), e todas as requisições
+sem o cabeçalho dividem um balde só. Com um `forwardAuth` na frente que valida a chave e devolve o
+cliente num cabeçalho (`authResponseHeaders=X-Cliente`), use `requestheadername=X-Cliente`: o
+`forwardAuth` apaga o cabeçalho que o visitante mandou com esse nome, então ninguém o forja.
+
+O `requestHost` faz o contrário: um balde por domínio, somando todos os visitantes. Serve para
+proteger um backend frágil, que aguenta 50 requisições por segundo no total, não importa de quem:
+
+```Bash
+    --label 'traefik.http.middlewares.host-limit.ratelimit.average=50' \
+    --label 'traefik.http.middlewares.host-limit.ratelimit.burst=100' \
+    --label 'traefik.http.middlewares.host-limit.ratelimit.sourcecriterion.requesthost=true' \
+    --label 'traefik.http.routers.legado.middlewares=por-ip,host-limit' \
+```
+
+Um `average` em `0` desliga o limite sem apagar o middleware, útil para tirar a catraca às pressas:
+
+```Bash
+    --label 'traefik.http.middlewares.host-limit.ratelimit.average=0' \
+```
+
+### Limite por IP e por rede ao mesmo tempo
+
+Um abusador com um bloco `/24` tem 256 endereços IPv4, e com um limite só por IP ganha 256 baldes. O
+`ipv4Subnet` é do Traefix (o Traefik oficial só tem o `ipv6Subnet`): ele troca o IP pelo início da rede
+antes de procurar o balde, então todos os endereços do bloco gastam as mesmas fichas. Os dois podem ser
+usados juntos, cada um na sua família de endereços.
+
+Para ter um limite apertado por IP e um mais folgado por rede, encadeie dois middlewares; cada um conta
+separado e o pedido precisa passar nos dois:
+
+```Bash
+    --label 'traefik.http.middlewares.por-ip.ratelimit.average=10' \
+    --label 'traefik.http.middlewares.por-ip.ratelimit.burst=20' \
+    --label 'traefik.http.middlewares.por-rede.ratelimit.average=100' \
+    --label 'traefik.http.middlewares.por-rede.ratelimit.burst=200' \
+    --label 'traefik.http.middlewares.por-rede.ratelimit.sourcecriterion.ipstrategy.ipv4subnet=24' \
+    --label 'traefik.http.middlewares.por-rede.ratelimit.sourcecriterion.ipstrategy.ipv6subnet=48' \
+    --label 'traefik.http.routers.api.middlewares=por-ip,por-rede' \
+```
+
+**CUIDADO**: no IPv4, muita gente legítima divide o mesmo IP ou o mesmo `/24` (CGNAT de operadora
+móvel, empresas, universidades). O limite por rede precisa ser bem mais folgado que o limite por IP,
+e nunca o único. O `ipv4Subnet` vale também no `ipAllowList` e no `inFlightReq`; no `ipAllowList`, a
+lista precisa ter redes inteiras (`203.0.113.0/24`), porque o IP comparado vira o início da rede.
+
+### Arquivo YAML
+
+O mesmo limite pode ficar no provider file, no diretório `/config` do capítulo 2. Crie o arquivo
+`$DATADIR/config/ratelimit.yml`:
+
+```yaml
+http:
+  middlewares:
+    api-limit:
+      rateLimit:
+        average: 10
+        period: 1s
+        burst: 20
+        sourceCriterion:
+          ipStrategy:
+            ipv6Subnet: 64
+```
+
+E use o middleware no container com o sufixo `@file`:
+
+```Bash
+    --label 'traefik.http.routers.api.middlewares=api-limit@file' \
+```
+
+### Um limite só para vários Traefix (Valkey)
+
+Sem configuração extra, cada Traefix conta as fichas **na sua memória**. Com dois servidores atrás do
+mesmo DNS, o visitante ganha o dobro do limite, porque cada servidor tem o seu balde. Com o bloco
+`redis`, os baldes ficam no Valkey (ou Redis) e todos os Traefix gastam as mesmas fichas:
+
+```mermaid
+flowchart LR
+    V[Visitante] --> S1[Traefix srv1]
+    V --> S2[Traefix srv2]
+    S1 -- gasta ficha --> R[("Valkey<br/>rate:api-limit@file:IP")]
+    S2 -- gasta ficha --> R
+    S1 --> B1[Backend]
+    S2 --> B2[Backend]
+```
+
+_legenda: os dois servidores consultam o mesmo balde, então o limite vale para o conjunto._
+
+O `rateLimit` tem a **sua própria** conexão com o Valkey: ele não usa o `cluster.redis` do capítulo 9.
+Pode ser o mesmo Valkey (o do capítulo 9 serve), mas o endereço e a senha precisam ser repetidos no
+middleware. A política `volatile-lru` daquele Valkey funciona aqui, porque os baldes têm validade.
+
+Como a senha fica no middleware, prefira o provider file, que não aparece no `docker inspect`. Em
+cada servidor, crie o `$DATADIR/config/ratelimit.yml` com o mesmo conteúdo:
+
+```yaml
+http:
+  middlewares:
+    api-limit:
+      rateLimit:
+        average: 10
+        period: 1s
+        burst: 20
+        redis:
+          endpoints:
+            - valkey:6379
+          password: tulipa
+          db: 0
+          # false: com o Valkey fora, a requisição passa sem limite (fail-open)
+          denyOnError: false
+          dialTimeout: 2s
+          readTimeout: 500ms
+          writeTimeout: 500ms
+```
+
+Com labels, o equivalente é:
+
+```Bash
+    --label 'traefik.http.middlewares.api-limit.ratelimit.average=10' \
+    --label 'traefik.http.middlewares.api-limit.ratelimit.burst=20' \
+    --label 'traefik.http.middlewares.api-limit.ratelimit.redis.endpoints=valkey:6379' \
+    --label 'traefik.http.middlewares.api-limit.ratelimit.redis.password=tulipa' \
+    --label 'traefik.http.middlewares.api-limit.ratelimit.redis.denyonerror=false' \
+    --label 'traefik.http.routers.api.middlewares=api-limit' \
+```
+
+As opções do bloco `redis`:
+
+- **`endpoints`**: um endereço para Valkey único; vários endereços sem `masterName` viram Redis Cluster;
+- **`masterName`**, **`sentinelUsername`**, **`sentinelPassword`**: com Sentinel, os `endpoints` são os sentinelas e o Traefix segue o mestre eleito;
+- **`username`**, **`password`**, **`db`**, **`tls`**: acesso ao servidor;
+- **`poolSize`**, **`minIdleConns`**, **`maxActiveConns`**, **`dialTimeout`**, **`readTimeout`**, **`writeTimeout`**: conexões e tempos;
+- **`denyOnError`**: com `true` (padrão), um erro do Valkey vira `500` para o visitante; com `false`, a requisição segue sem limite e o erro vai para o log.
+
+Para um Valkey com usuário próprio (ACL), dê ao usuário só o que o limite usa: o balde é atualizado
+por um script Lua (`EVALSHA`, e `EVAL` na primeira vez), que lê e grava com `HMGET`, `HSET` e `EXPIRE`
+nas chaves `rate:*`. A ACL confere também os comandos de dentro do script. No Valkey, execute:
+
+```Bash
+docker exec valkey valkey-cli -a tulipa --no-auth-warning \
+    ACL SETUSER ratelimit on '>senha-do-ratelimit' '~rate:*' '+@connection' '+evalsha' '+eval' '+hmget' '+hset' '+expire';
+```
+
+E no middleware:
+
+```yaml
+        redis:
+          endpoints:
+            - valkey:6379
+          username: ratelimit
+          password: senha-do-ratelimit
+```
+
+Para um Valkey fora da rede local, com TLS e certificado de cliente (os arquivos ficam no `/config`
+montado no capítulo 2):
+
+```yaml
+        redis:
+          endpoints:
+            - valkey.seudominio.com.br:6380
+          password: tulipa
+          tls:
+            ca: /config/valkey-ca.pem
+            cert: /config/valkey-client.pem
+            key: /config/valkey-client.key
+```
+
+Com **Sentinel**, os `endpoints` são os sentinelas, e o Traefix segue o mestre que eles elegem; quando
+o mestre cai, os limites continuam no novo mestre:
+
+```yaml
+        redis:
+          endpoints:
+            - sentinel1:26379
+            - sentinel2:26379
+            - sentinel3:26379
+          masterName: mymaster
+          sentinelUsername: sentinela
+          sentinelPassword: senha-dos-sentinelas
+          password: tulipa
+```
+
+Com **Redis Cluster** (ou Valkey Cluster), liste alguns nós, sem `masterName`; o Traefix descobre os
+outros e cada balde vai para o nó dono da sua chave:
+
+```yaml
+        redis:
+          endpoints:
+            - valkey1:6379
+            - valkey2:6379
+            - valkey3:6379
+          password: tulipa
+```
+
+Num site com muito tráfego, cada requisição limitada faz uma ida ao Valkey. Para segurar o número de
+conexões e não esperar demais por um Valkey lento:
+
+```yaml
+        redis:
+          endpoints:
+            - valkey:6379
+          password: tulipa
+          poolSize: 50          # conexões abertas de início; o padrão é 10 por CPU
+          minIdleConns: 5       # conexões ociosas mantidas de reserva
+          maxActiveConns: 200   # teto de conexões; 0 é sem teto
+          dialTimeout: 2s
+          readTimeout: 200ms
+          writeTimeout: 200ms
+          denyOnError: false
+```
+
+Com `denyOnError: false` e tempos curtos, um Valkey lento ou fora do ar custa no máximo o
+`readTimeout` por requisição, e ela segue sem limite; com o padrão (`true`), o visitante recebe `500`.
+
+Para conferir os baldes no Valkey, execute:
+
+```Bash
+docker exec valkey valkey-cli -a tulipa --no-auth-warning --scan --pattern 'rate:*';
+    # rate:api-limit@file:203.0.113.7
+    # rate:api-limit@file:198.51.100.20
+```
+
+**CUIDADO**: a chave do balde leva o nome completo do middleware, com o provider
+(`rate:<middleware>@<provider>:<visitante>`). Os servidores só dividem o limite quando o middleware
+tem **o mesmo nome e o mesmo provider** em todos eles: `api-limit@file` num servidor e `api-limit@docker`
+no outro são dois limites separados.
+
+Na malha entre servidores (capítulo 10), uma requisição encaminhada roda os middlewares do router no
+servidor dono, que enxerga o IP real do visitante; o limite por IP funciona igual, e o Valkey continua
+sendo o jeito de somar os servidores donos.
+
+Documentação: [ratelimit.md](docs/content/reference/routing-configuration/http/middlewares/ratelimit.md).
+O `distributedRateLimit` dessa mesma pasta é do Traefik Hub e **não** existe no Traefix; o bloco
+`redis` do `rateLimit` faz o papel dele.
+
+## 8 – Onde os certificados ficam guardados
 
 O Traefik original guarda todos os certificados do Let's Encrypt num arquivo só, o `acme.json`. Se
 você precisa do certificado em outro programa (um servidor de e-mail, por exemplo), tem que extrair
@@ -341,7 +745,7 @@ do JSON. O Traefix permite escolher a **fonte da verdade** (`certStore.primary`)
 
 - **`file`**: o `acme.json` de sempre;
 - **`dir`**: um diretório por domínio com `fullchain.pem`, `cert.pem`, `chain.pem` e `privkey.pem`, no layout do projeto `traefik-certs`;
-- **`redis`**: o Valkey/Redis do cluster, compartilhado por vários Traefix (capítulo 8).
+- **`redis`**: o Valkey/Redis do cluster, compartilhado por vários Traefix (capítulo 9).
 
 Para guardar em diretórios e manter o `acme.json` como cópia, acrescente:
 
@@ -362,7 +766,7 @@ Ao trocar para `dir`, um `acme.json` que já existe é importado uma vez, sem pe
 
 Documentação: [acme-certstore.md](docs/content/reference/install-configuration/tls/certificate-resolvers/acme-certstore.md).
 
-## 8 – Cluster: vários Traefix dividindo os certificados
+## 9 – Cluster: vários Traefix dividindo os certificados
 
 Com dois ou mais servidores atendendo o mesmo site, cada Traefix pediria o **seu** certificado ao
 Let's Encrypt. Além do desperdício, o Let's Encrypt tem limite de pedidos, e o desafio HTTP-01 falha
@@ -433,7 +837,7 @@ Traefix serve os certificados dessa cópia.
 
 Documentação: [cluster.md](docs/content/reference/install-configuration/cluster.md).
 
-## 9 – Malha entre servidores
+## 10 – Malha entre servidores
 
 Imagine três prédios da mesma empresa em cidades diferentes. Um visitante chega no prédio de São
 Paulo procurando uma sala que só existe no do Rio. Em vez de mandar o visitante embora, o porteiro de
@@ -504,7 +908,7 @@ anunciada só é criada nos entrypoints de mesmo nome.
 
 Documentação: [cluster-mesh.md](docs/content/reference/install-configuration/cluster-mesh.md).
 
-## 10 – Satélite atrás de NAT
+## 11 – Satélite atrás de NAT
 
 E se o servidor estiver na **sua casa**, atrás do roteador da operadora, sem IP público e sem porta
 aberta (CGNAT)? Ninguém de fora consegue chegar nele. O **satélite** resolve isso invertendo a
@@ -578,7 +982,7 @@ anunciar qualquer router; para remover um satélite, troque o token.
 
 Documentação: [cluster-satellite.md](docs/content/reference/install-configuration/cluster-satellite.md).
 
-## 11 – Cache HTTP
+## 12 – Cache HTTP
 
 Muitas APIs respondem a mesma coisa milhares de vezes por minuto: a lista de produtos, a cotação, a
 página inicial. O **cache** é o atendente que **anota a resposta** na primeira vez e repete a
@@ -651,7 +1055,7 @@ nas escritas e API de purga estão especificados e entram nas próximas etapas.
 Documentação: [httpcache.md](docs/content/reference/routing-configuration/http/middlewares/httpcache.md)
 e [cache.md](docs/content/reference/install-configuration/cache.md).
 
-## 12 – Infopage: veja o que o Traefix enxerga
+## 13 – Infopage: veja o que o Traefix enxerga
 
 O [infopage](infopage/) é um fork do `traefik/whoami` que mostra ao visitante tudo o que o Traefix
 mediu: impressões digitais, cabeçalhos `X-Traefix-*`, versão do TLS, HTTP/2 ou HTTP/3, e uma
@@ -662,7 +1066,7 @@ mediu: impressões digitais, cabeçalhos `X-Traefix-*`, versão do TLS, HTTP/2 o
 - **Imagem**: `tmsoftbrasil/traefix-infopage`, usada no exemplo do capítulo 2;
 - **Regra**: todo recurso novo do Traefix transmitido em cabeçalho aparece no infopage.
 
-## 13 – Métricas
+## 14 – Métricas
 
 Todas as métricas do Traefix saem nos mesmos backends do Traefik (Prometheus, Datadog, StatsD,
 InfluxDB 2 e OTLP). Para ligar o Prometheus, servido no entrypoint `traefik` (porta 8081 do capítulo 2), acrescente:
@@ -688,7 +1092,7 @@ curl -s http://127.0.0.1:8081/metrics | grep ^traefik_cache_requests_total;
     # traefik_cache_requests_total{middleware="api-cache@docker",result="miss",store="default",tier=""} 31
 ```
 
-## 14 – Versões, imagens e manutenção do fork
+## 15 – Versões, imagens e manutenção do fork
 
 - **Ponto do fork**: tag `fork-point`, `master` do Traefik em `36b2bd1` (base `v3.8.0-rc.3`);
 - **Versão**: a tag da imagem e o `traefik version` seguem o `git describe`: a última tag do Traefix, os commits desde ela e o commit, por exemplo `v3.8.0-rc.3-traefix.1-1-g081a992ba`; antes da primeira tag era `fork-point-<n>-g<commit>`;
