@@ -1177,6 +1177,11 @@ func (in *IPStrategy) DeepCopyInto(out *IPStrategy) {
 		*out = new(int)
 		**out = **in
 	}
+	if in.IPv4Subnet != nil {
+		in, out := &in.IPv4Subnet, &out.IPv4Subnet
+		*out = new(int)
+		**out = **in
+	}
 	return
 }
 

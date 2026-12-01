@@ -301,6 +301,7 @@
           depth = 42
           excludedIPs = ["foobar", "foobar"]
           ipv6Subnet = 42
+          ipv4Subnet = 24
     [http.middlewares.Middleware14]
       [http.middlewares.Middleware14.ipWhiteList]
         sourceRange = ["foobar", "foobar"]
@@ -308,6 +309,7 @@
           depth = 42
           excludedIPs = ["foobar", "foobar"]
           ipv6Subnet = 42
+          ipv4Subnet = 24
     [http.middlewares.Middleware15]
       [http.middlewares.Middleware15.inFlightReq]
         amount = 42
@@ -318,6 +320,7 @@
             depth = 42
             excludedIPs = ["foobar", "foobar"]
             ipv6Subnet = 42
+            ipv4Subnet = 24
     [http.middlewares.Middleware16]
       [http.middlewares.Middleware16.passTLSClientCert]
         pem = true
@@ -363,6 +366,7 @@
             depth = 42
             excludedIPs = ["foobar", "foobar"]
             ipv6Subnet = 42
+            ipv4Subnet = 24
         [http.middlewares.Middleware18.rateLimit.redis]
           endpoints = ["foobar", "foobar"]
           username = "foobar"

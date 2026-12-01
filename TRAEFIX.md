@@ -97,6 +97,11 @@ Especificação: `tmp/report-waf-features.md` (fases 0 a 4). Implementado até a
   `pkg/fingerprint/testdata/golden/`; opção `fingerprint.tcp` (Linux, `TCP_SAVE_SYN`): JA4T, assinatura
   p0f, TTL e RTT do handshake no registro, cabeçalho `<prefixo>Ja4t`, matcher `JA4T` e `ja4t` no
   `fingerprintList`; forwardAuth recusa valor vazio em `requestHeaders`.
+- **Limite por rede IPv4** (`ipStrategy.ipv4Subnet`): irmão do `ipv6Subnet`, troca um IPv4 (ou IPv4 mapeado em IPv6) pelo
+  início do seu bloco de 1 a 32 bits, nas estratégias `RemoteAddr` e `Depth`; vale no `rateLimit`, no `inFlightReq` e no
+  `ipAllowList`. Código em `pkg/ip/strategy_traefix.go` e `pkg/config/dynamic/ipstrategy_traefix.go`; ganchos no upstream
+  em `pkg/ip/strategy.go` (campo e uma linha em cada `GetIP`) e `pkg/config/dynamic/middlewares.go` (campo e validação
+  em `IPStrategy.Get`).
 - Código em `pkg/fingerprint/`; ganchos no upstream em `pkg/server/server_entrypoint_tcp*.go`,
   `pkg/server/router/router.go`, `pkg/config/static/entrypoints.go` e uma linha por backend em
   `pkg/observability/metrics/` (métricas em `traefix.go`).

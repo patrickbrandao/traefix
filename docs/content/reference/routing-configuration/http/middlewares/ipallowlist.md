@@ -69,6 +69,7 @@ spec:
 | <a id="opt-ipStrategy-depth" href="#opt-ipStrategy-depth" title="#opt-ipStrategy-depth">`ipStrategy.depth`</a> | Depth position of the IP to select in the `X-Forwarded-For` header (starting from the right).<br />0 means no depth.<br />If greater than the total number of IPs in `X-Forwarded-For`, then the client IP is empty<br /> If higher than 0, the `excludedIPs` options is not evaluated.<br /> More information about [`ipStrategy`](#ipstrategy), and [`depth`](#example-of-depth-x-forwarded-for) below.      | 0      | No      |
 | <a id="opt-ipStrategy-excludedIPs" href="#opt-ipStrategy-excludedIPs" title="#opt-ipStrategy-excludedIPs">`ipStrategy.excludedIPs`</a> | Allows Traefik to scan the `X-Forwarded-For` header and select the first IP not in the list.<br />If the header is absent or all its IPs are in the list, the remote address is selected, unless it is in the list too.<br />If `depth` is specified, `excludedIPs` is ignored.<br /> More information about [`ipStrategy`](#ipstrategy), and [`excludedIPs`](#example-of-excludedips-x-forwarded-for) below.                                                                                                                                  |       | No      |
 | <a id="opt-ipStrategy-ipv6Subnet" href="#opt-ipStrategy-ipv6Subnet" title="#opt-ipStrategy-ipv6Subnet">`ipStrategy.ipv6Subnet`</a> | If `ipv6Subnet` is provided and the selected IP is IPv6, the IP is transformed into the first IP of the subnet it belongs to. <br />More information about [`ipStrategy.ipv6Subnet`](#ipstrategyipv6subnet), and [`excludedIPs`](#example-of-excludedips-x-forwarded-for) below.                                                                                                                                    |       | No      |
+| <a id="opt-ipStrategy-ipv4Subnet" href="#opt-ipStrategy-ipv4Subnet" title="#opt-ipStrategy-ipv4Subnet">`ipStrategy.ipv4Subnet`</a> | If `ipv4Subnet` is provided and the selected IP is IPv4, the IP is transformed into the first IP of the subnet it belongs to (Traefix). <br />More information about [`ipStrategy.ipv4Subnet`](#ipstrategyipv4subnet) below. |  | No |
 | <a id="opt-rejectStatusCode" href="#opt-rejectStatusCode" title="#opt-rejectStatusCode">`rejectStatusCode`</a> | Defines the HTTP status code used for refused requests. | `403`  | No      |
 
 ### ipStrategy
@@ -108,6 +109,27 @@ If `ipv6Subnet` is provided, the IP is transformed in the following way.
 | <a id="opt-abcd111122223333" href="#opt-abcd111122223333" title="#opt-abcd111122223333">`"::abcd:1111:2222:3333"`</a> | `64`         | `"::0:0:0:0"`         |
 | <a id="opt-abcd111122223333-2" href="#opt-abcd111122223333-2" title="#opt-abcd111122223333-2">`"::abcd:1111:2222:3333"`</a> | `80`         | `"::abcd:0:0:0:0"`    |
 | <a id="opt-abcd111122223333-3" href="#opt-abcd111122223333-3" title="#opt-abcd111122223333-3">`"::abcd:1111:2222:3333"`</a> | `96`         | `"::abcd:1111:0:0:0"` |
+
+### `ipStrategy.ipv4Subnet`
+
+This option is specific to Traefix, the fork of Traefik Proxy.
+It applies to the `Depth` and `RemoteAddr` strategies only.
+If `ipv4Subnet` is provided and the selected IP is IPv4, the IP is transformed into the first IP of the subnet it belongs to.
+An IPv4-mapped IPv6 address, such as `::ffff:203.0.113.42`, counts as an IPv4.
+
+This is useful for grouping the IPv4 addresses of a client that spreads its requests over a block, such as a `/28` or a `/24`, to prevent bypassing this middleware by switching addresses.
+`ipv4Subnet` and `ipv6Subnet` can be set together, each one applying to its own address family.
+The allow list is then checked against the first IP of the subnet, so `sourceRange` must list whole subnets: with `ipv4Subnet: 24`, `203.0.113.42/32` no longer matches, and `203.0.113.0/24` does.
+
+- Middleware creation fails if `ipv4Subnet` is ≤ 0 or > 32. Valid range: 1–32.
+
+#### Example of ipv4Subnet
+
+| IP | ipv4Subnet | clientIP |
+|----|------------|----------|
+| <a id="opt-203-0-113-42" href="#opt-203-0-113-42" title="#opt-203-0-113-42">`"203.0.113.42"`</a> | `24` | `"203.0.113.0"` |
+| <a id="opt-203-0-113-42-2" href="#opt-203-0-113-42-2" title="#opt-203-0-113-42-2">`"203.0.113.42"`</a> | `28` | `"203.0.113.32"` |
+| <a id="opt-203-0-113-42-3" href="#opt-203-0-113-42-3" title="#opt-203-0-113-42-3">`"203.0.113.42"`</a> | `16` | `"203.0.0.0"` |
 
 ### Example of Depth & `X-Forwarded-For`
 

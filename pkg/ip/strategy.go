@@ -19,6 +19,8 @@ type Strategy interface {
 
 // RemoteAddrStrategy a strategy that always return the remote address.
 type RemoteAddrStrategy struct {
+	// IPv4Subnet instructs the strategy to return the first IP of the subnet where an IPv4 belongs (Traefix).
+	IPv4Subnet *int
 	// IPv6Subnet instructs the strategy to return the first IP of the subnet where IP belongs.
 	IPv6Subnet *int
 }
@@ -30,16 +32,14 @@ func (s *RemoteAddrStrategy) GetIP(req *http.Request) string {
 		return req.RemoteAddr
 	}
 
-	if s.IPv6Subnet != nil {
-		return getIPv6SubnetIP(ip, *s.IPv6Subnet)
-	}
-
-	return ip
+	return subnetIP(ip, s.IPv4Subnet, s.IPv6Subnet)
 }
 
 // DepthStrategy a strategy based on the depth inside the X-Forwarded-For from right to left.
 type DepthStrategy struct {
 	Depth int
+	// IPv4Subnet instructs the strategy to return the first IP of the subnet where an IPv4 belongs (Traefix).
+	IPv4Subnet *int
 	// IPv6Subnet instructs the strategy to return the first IP of the subnet where IP belongs.
 	IPv6Subnet *int
 }
@@ -55,11 +55,7 @@ func (s *DepthStrategy) GetIP(req *http.Request) string {
 
 	ip := strings.TrimSpace(xffs[len(xffs)-s.Depth])
 
-	if s.IPv6Subnet != nil {
-		return getIPv6SubnetIP(ip, *s.IPv6Subnet)
-	}
-
-	return ip
+	return subnetIP(ip, s.IPv4Subnet, s.IPv6Subnet)
 }
 
 // PoolStrategy is a strategy based on an IP Checker.

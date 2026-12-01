@@ -2200,6 +2200,14 @@ spec:
                             items:
                               type: string
                             type: array
+                          ipv4Subnet:
+                            description: IPv4Subnet configures Traefix to consider
+                              all IPv4 addresses from the defined subnet as originating
+                              from the same IP. Applies to RemoteAddrStrategy and
+                              DepthStrategy.
+                            maximum: 32
+                            minimum: 1
+                            type: integer
                           ipv6Subnet:
                             description: IPv6Subnet configures Traefik to consider
                               all IPv6 addresses from the defined subnet as originating
@@ -2240,6 +2248,13 @@ spec:
                         items:
                           type: string
                         type: array
+                      ipv4Subnet:
+                        description: IPv4Subnet configures Traefix to consider all
+                          IPv4 addresses from the defined subnet as originating from
+                          the same IP. Applies to RemoteAddrStrategy and DepthStrategy.
+                        maximum: 32
+                        minimum: 1
+                        type: integer
                       ipv6Subnet:
                         description: IPv6Subnet configures Traefik to consider all
                           IPv6 addresses from the defined subnet as originating from
@@ -2278,6 +2293,13 @@ spec:
                         items:
                           type: string
                         type: array
+                      ipv4Subnet:
+                        description: IPv4Subnet configures Traefix to consider all
+                          IPv4 addresses from the defined subnet as originating from
+                          the same IP. Applies to RemoteAddrStrategy and DepthStrategy.
+                        maximum: 32
+                        minimum: 1
+                        type: integer
                       ipv6Subnet:
                         description: IPv6Subnet configures Traefik to consider all
                           IPv6 addresses from the defined subnet as originating from
@@ -2572,6 +2594,14 @@ spec:
                             items:
                               type: string
                             type: array
+                          ipv4Subnet:
+                            description: IPv4Subnet configures Traefix to consider
+                              all IPv4 addresses from the defined subnet as originating
+                              from the same IP. Applies to RemoteAddrStrategy and
+                              DepthStrategy.
+                            maximum: 32
+                            minimum: 1
+                            type: integer
                           ipv6Subnet:
                             description: IPv6Subnet configures Traefik to consider
                               all IPv6 addresses from the defined subnet as originating

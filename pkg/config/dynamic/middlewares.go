@@ -555,6 +555,10 @@ type IPStrategy struct {
 	ExcludedIPs []string `json:"excludedIPs,omitempty" toml:"excludedIPs,omitempty" yaml:"excludedIPs,omitempty"`
 	// IPv6Subnet configures Traefik to consider all IPv6 addresses from the defined subnet as originating from the same IP. Applies to RemoteAddrStrategy and DepthStrategy.
 	IPv6Subnet *int `json:"ipv6Subnet,omitempty" toml:"ipv6Subnet,omitempty" yaml:"ipv6Subnet,omitempty"`
+	// IPv4Subnet configures Traefix to consider all IPv4 addresses from the defined subnet as originating from the same IP. Applies to RemoteAddrStrategy and DepthStrategy.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=32
+	IPv4Subnet *int `json:"ipv4Subnet,omitempty" toml:"ipv4Subnet,omitempty" yaml:"ipv4Subnet,omitempty"`
 	// TODO(mpl): I think we should make RemoteAddr an explicit field. For one thing, it would yield better documentation.
 }
 
@@ -567,6 +571,10 @@ func (s *IPStrategy) Get() (ip.Strategy, error) {
 		return &ip.RemoteAddrStrategy{}, nil
 	}
 
+	if err := s.validateIPv4Subnet(); err != nil {
+		return nil, err
+	}
+
 	if s.Depth > 0 {
 		if s.IPv6Subnet != nil && (*s.IPv6Subnet <= 0 || *s.IPv6Subnet > 128) {
 			return nil, fmt.Errorf("invalid IPv6 subnet %d value, should be greater to 0 and lower or equal to 128", *s.IPv6Subnet)
@@ -574,6 +582,7 @@ func (s *IPStrategy) Get() (ip.Strategy, error) {
 
 		return &ip.DepthStrategy{
 			Depth:      s.Depth,
+			IPv4Subnet: s.IPv4Subnet,
 			IPv6Subnet: s.IPv6Subnet,
 		}, nil
 	}
@@ -593,6 +602,7 @@ func (s *IPStrategy) Get() (ip.Strategy, error) {
 	}
 
 	return &ip.RemoteAddrStrategy{
+		IPv4Subnet: s.IPv4Subnet,
 		IPv6Subnet: s.IPv6Subnet,
 	}, nil
 }
