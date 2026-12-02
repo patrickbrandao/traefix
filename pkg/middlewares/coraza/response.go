@@ -146,6 +146,15 @@ func (r *responseWriter) deny(it *types.Interruption) {
 	r.flushHeader()
 }
 
+func (r *responseWriter) fail() {
+	for name := range r.w.Header() {
+		r.w.Header().Del(name)
+	}
+	r.w.Header().Set("Content-Length", "0")
+	r.status = http.StatusInternalServerError
+	r.flushHeader()
+}
+
 func (r *responseWriter) flushHeader() {
 	if !r.headerFlushed {
 		r.headerFlushed = true
@@ -162,8 +171,7 @@ func (r *responseWriter) releaseBody() error {
 
 	reader, err := r.tx.ResponseBodyReader()
 	if err != nil {
-		r.status = http.StatusInternalServerError
-		r.flushHeader()
+		r.fail()
 		return fmt.Errorf("reading the buffered response body: %w", err)
 	}
 
@@ -199,8 +207,7 @@ func (r *responseWriter) finish() error {
 
 	switch {
 	case err != nil:
-		r.status = http.StatusInternalServerError
-		r.flushHeader()
+		r.fail()
 		return fmt.Errorf("processing the response body: %w", err)
 	case it != nil:
 		r.deny(it)

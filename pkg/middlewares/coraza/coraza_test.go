@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	corazatypes "github.com/corazawaf/coraza/v3/types"
 	gokitmetrics "github.com/go-kit/kit/metrics"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -421,4 +422,56 @@ func TestCoraza_timing(t *testing.T) {
 	m := &meter{}
 	m.add(time.Now().Add(-time.Millisecond))
 	assert.GreaterOrEqual(t, m.elapsed, time.Millisecond)
+}
+
+type failingPhase4Tx struct {
+	corazatypes.Transaction
+
+	processErr error
+	readerErr  error
+}
+
+func (f failingPhase4Tx) IsInterrupted() bool              { return false }
+func (f failingPhase4Tx) IsResponseBodyAccessible() bool   { return true }
+func (f failingPhase4Tx) IsResponseBodyProcessable() bool  { return true }
+func (f failingPhase4Tx) AddResponseHeader(string, string) {}
+func (f failingPhase4Tx) ProcessResponseHeaders(int, string) *corazatypes.Interruption {
+	return nil
+}
+
+func (f failingPhase4Tx) ProcessResponseBody() (*corazatypes.Interruption, error) {
+	return nil, f.processErr
+}
+
+func (f failingPhase4Tx) ResponseBodyReader() (io.Reader, error) {
+	return nil, f.readerErr
+}
+
+func TestCoraza_phase4ErrorClearsHeaders(t *testing.T) {
+	testCases := []struct {
+		desc string
+		tx   failingPhase4Tx
+	}{
+		{desc: "ProcessResponseBody error", tx: failingPhase4Tx{processErr: errors.New("boom")}},
+		{desc: "ResponseBodyReader error", tx: failingPhase4Tx{readerErr: errors.New("io error")}},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Set-Cookie", "sid=secret")
+			rec.Header().Set("Content-Length", "100")
+			rec.Header().Set("X-Backend", "1")
+
+			rw := newResponseWriter(rec, test.tx, "HTTP/1.1", &meter{})
+			rw.WriteHeader(http.StatusOK)
+			require.Error(t, rw.finish())
+
+			assert.Equal(t, http.StatusInternalServerError, rec.Code)
+			assert.Empty(t, rec.Header().Get("Set-Cookie"))
+			assert.Empty(t, rec.Header().Get("X-Backend"))
+			assert.Equal(t, "0", rec.Header().Get("Content-Length"))
+			assert.Empty(t, rec.Body.String())
+		})
+	}
 }
