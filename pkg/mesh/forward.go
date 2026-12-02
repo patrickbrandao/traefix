@@ -728,7 +728,11 @@ func (m *Mesh) serveForwarded(rw http.ResponseWriter, req *http.Request) {
 
 	switch info.Kind {
 	case forwardHTTP:
-		handler.ServeHTTP(rw, m.asReceived(req, info))
+		w := &stripForwardErrorWriter{ResponseWriter: rw}
+		handler.ServeHTTP(w, m.asReceived(req, info))
+		if !w.wroteHeader {
+			w.Header().Del(headerForwardError)
+		}
 	case forwardUpgrade:
 		m.serveUpgrade(rw, req, info, handler)
 	case forwardTCP:
@@ -737,6 +741,36 @@ func (m *Mesh) serveForwarded(rw http.ResponseWriter, req *http.Request) {
 		m.serveUDP(rw, req, info, udpHandler)
 	}
 }
+
+type stripForwardErrorWriter struct {
+	http.ResponseWriter
+
+	wroteHeader bool
+}
+
+func (w *stripForwardErrorWriter) WriteHeader(code int) {
+	if !w.wroteHeader {
+		w.wroteHeader = true
+		w.Header().Del(headerForwardError)
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *stripForwardErrorWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *stripForwardErrorWriter) FlushError() error {
+	if !w.wroteHeader {
+		w.Header().Del(headerForwardError)
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func (w *stripForwardErrorWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // asReceived gives a forwarded request what it would have if the client had connected to this instance:
 // the address of the client, its TLS connection and its fingerprints.

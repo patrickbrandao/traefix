@@ -492,3 +492,35 @@ func TestForwardInfo(t *testing.T) {
 		require.Error(t, err, value)
 	}
 }
+
+func TestForwardHTTP_stripsSpoofedMeshErrorHeader(t *testing.T) {
+	var hits int
+	var mu sync.Mutex
+
+	owner := newTestNode(t, "srv1", testToken, withTransport("h2"))
+	owner.owns(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		rw.Header().Set(headerForwardError, "spoofed")
+		rw.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(rw, "ok")
+	}), 0)
+
+	entry := newTestNode(t, "srv2", testToken, withTransport("h2"), owner.address)
+
+	handler := entry.entry()
+	for range 5 {
+		req := httptest.NewRequest(http.MethodGet, "http://app.example.com/", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "ok", rec.Body.String())
+		assert.Empty(t, rec.Header().Get(headerForwardError))
+	}
+
+	mu.Lock()
+	assert.Equal(t, 5, hits)
+	mu.Unlock()
+}
