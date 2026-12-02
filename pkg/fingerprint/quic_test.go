@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/traefik/traefik/v3/pkg/config/static"
+	"golang.org/x/net/http2/hpack"
 )
 
 // TestQUIC_clientHelloSources checks that the ClientHello the QUIC library gives to the TLS callback and the one
@@ -121,4 +122,30 @@ func TestQUICTrace_emptySettingsTwice(t *testing.T) {
 		t.Fatal("settingsSeen channel was not closed")
 	}
 	assert.Empty(t, tr.Settings())
+}
+
+func TestQUICTrace_addHeadersPseudoLimit(t *testing.T) {
+	tr := &quicTrace{streams: make(map[quic.StreamID]struct{})}
+	fields := make([]h3qlog.HeaderField, 0, maxH2Fields+100)
+	for range maxH2Fields + 100 {
+		fields = append(fields, h3qlog.HeaderField{Name: ":method", Value: "GET"})
+	}
+
+	tr.addHeaders(0, h3qlog.HeadersFrame{HeaderFields: fields})
+
+	require.Len(t, tr.pending, 1)
+	assert.Len(t, tr.pending[0].PseudoNames, maxH2Fields)
+	assert.True(t, tr.pending[0].Truncated)
+}
+
+func TestH2Parser_pseudoNamesLimit(t *testing.T) {
+	p := newH2Parser(4096, nil)
+	p.cur = &Request{ProtoMajor: 2}
+
+	for range maxH2Fields + 100 {
+		p.onField(hpack.HeaderField{Name: ":method", Value: "GET"})
+	}
+
+	assert.Len(t, p.cur.PseudoNames, maxH2Fields)
+	assert.True(t, p.cur.Truncated)
 }

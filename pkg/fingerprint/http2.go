@@ -86,7 +86,11 @@ func (p *h2Parser) onField(f hpack.HeaderField) {
 	}
 
 	if len(f.Name) > 0 && f.Name[0] == ':' {
-		r.PseudoNames = append(r.PseudoNames, f.Name)
+		if len(r.PseudoNames) < maxH2Fields {
+			r.PseudoNames = append(r.PseudoNames, f.Name)
+		} else {
+			r.Truncated = true
+		}
 		switch f.Name {
 		case ":method":
 			r.Method = f.Value

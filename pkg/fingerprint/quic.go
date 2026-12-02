@@ -331,7 +331,11 @@ func (t *quicTrace) addHeaders(id quic.StreamID, f h3qlog.HeadersFrame) {
 	r := &Request{ProtoMajor: 3, streamID: uint32(id)}
 	for _, hf := range f.HeaderFields {
 		if strings.HasPrefix(hf.Name, ":") {
-			r.PseudoNames = append(r.PseudoNames, hf.Name)
+			if len(r.PseudoNames) < maxH2Fields {
+				r.PseudoNames = append(r.PseudoNames, hf.Name)
+			} else {
+				r.Truncated = true
+			}
 			switch hf.Name {
 			case ":method":
 				r.Method = hf.Value
