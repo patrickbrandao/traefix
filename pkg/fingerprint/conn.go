@@ -144,11 +144,11 @@ type acceptedConn struct {
 	// tc is the socket read with its kernel times while the handshake is timed (kernelTimed).
 	tc          *net.TCPConn
 	kernelTimed bool
-	timing      bool
+	timing      atomic.Bool
 }
 
 func (c *acceptedConn) Read(p []byte) (int, error) {
-	if !c.timing {
+	if !c.timing.Load() {
 		n, err := c.WriteCloser.Read(p)
 		if n > 0 && c.capturing {
 			c.captureHello(p[:n])
@@ -180,7 +180,7 @@ func (c *acceptedConn) Read(p []byte) (int, error) {
 
 func (c *acceptedConn) Write(p []byte) (int, error) {
 	n, err := c.WriteCloser.Write(p)
-	if c.timing && n > 0 {
+	if c.timing.Load() && n > 0 {
 		c.observeWrite(time.Now())
 	}
 	return n, err
@@ -234,7 +234,7 @@ func (c *acceptedConn) stopTiming() {
 		disableKernelTimestamps(c.tc)
 		c.kernelTimed = false
 	}
-	c.timing = false
+	c.timing.Store(false)
 }
 
 // captureHello appends the bytes to the ClientHello, and reports whether they complete it.

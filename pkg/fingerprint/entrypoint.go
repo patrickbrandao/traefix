@@ -230,7 +230,8 @@ func (e *EntryPoint) Accept(c tcp.WriteCloser) tcp.WriteCloser {
 
 	// A connection that went through the PROXY protocol is not a *net.TCPConn: its SYN, the one of the proxy,
 	// would not tell about the client.
-	accepted := &acceptedConn{WriteCloser: c, ep: e, info: info, key: key, capturing: true, timing: e.headerDetail != detailBasic}
+	accepted := &acceptedConn{WriteCloser: c, ep: e, info: info, key: key, capturing: true}
+	accepted.timing.Store(e.headerDetail != detailBasic)
 	if tc, ok := c.(*net.TCPConn); ok && e.tcp {
 		syn, rtt, err := readSYN(tc)
 		if err != nil {
@@ -238,7 +239,7 @@ func (e *EntryPoint) Accept(c tcp.WriteCloser) tcp.WriteCloser {
 		}
 		info.syn, info.rtt = syn, rtt
 		info.tcpConn = tc
-		if accepted.timing && kernelTimestampsSupported && enableKernelTimestamps(tc) {
+		if accepted.timing.Load() && kernelTimestampsSupported && enableKernelTimestamps(tc) {
 			accepted.tc, accepted.kernelTimed = tc, true
 			info.timing.kernel = true
 		}

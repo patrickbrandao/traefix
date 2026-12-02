@@ -461,3 +461,48 @@ func TestWrapRouterHandler(t *testing.T) {
 	assert.Equal(t, "svc@file", reqs[0]["service"])
 	assert.InDelta(t, http.StatusTeapot, reqs[0]["status"], 0)
 }
+
+func TestAcceptedConn_concurrentReadWriteTiming(t *testing.T) {
+	ep, err := NewEntryPoint(t.Context(), "test", &static.Fingerprint{HeaderPrefix: "X-Traefix-", HeaderDetail: "full"}, nil, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { ep.Close(context.Background()) })
+
+	client, server := net.Pipe()
+	t.Cleanup(func() { _ = client.Close(); _ = server.Close() })
+
+	accepted := ep.Accept(writeCloser{Conn: server}).(*acceptedConn)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		buf := make([]byte, 16)
+		for {
+			if _, err := client.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+
+	writeDone := make(chan struct{})
+	go func() {
+		defer close(writeDone)
+		for range 100 {
+			if _, err := accepted.Write([]byte("x")); err != nil {
+				return
+			}
+		}
+	}()
+
+	go func() {
+		_, _ = client.Write([]byte("GET / HTTP/1.1\r\n"))
+	}()
+
+	buf := make([]byte, 32)
+	_, err = accepted.Read(buf)
+	require.NoError(t, err)
+
+	<-writeDone
+	_ = client.Close()
+	<-done
+	assert.False(t, accepted.timing.Load())
+}
