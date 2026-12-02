@@ -28,6 +28,7 @@ The names below use the default `X-Traefix-` prefix, set by `headerPrefix`.
 | Connection data, `Time`, fingerprints of TLS and HTTP | `fingerprint` | ✔ | ✔ | ✔ (JA4H with `http3HeaderOrder`) |
 | TCP view: `Ja4t`, `Ttl`, `P0f`, the SYN and `TCP_INFO` keys of `Transport` | `fingerprint.tcp`, Linux | ✔ | ✔ | — |
 | UDP view: `Ttl` and the `ttl`, `ttl_init`, `hops`, `dscp`, `ecn` keys of `Transport`, `udp` record | `fingerprint`, Linux, macOS or FreeBSD | — | — | ✔ |
+| UDP view: the `ipopt`, `ip_opts_hex`, `flow_label` keys of `Transport` (Linux), `ip6_ext`, `ip6_ext_hex` (Linux, macOS or FreeBSD) | `fingerprint` | — | — | ✔ |
 | Detail headers, `Timing` | `headerDetail: full` (default) or `raw` | ✔ | ✔ | ✔ |
 | Kernel arrival times in `Timing` (`src=kernel`) | `fingerprint.tcp`, Linux | ✔ | ✔ | — |
 | QUIC Initial data, transport parameters | `export.rawBytes` | — | — | ✔ |
@@ -77,21 +78,32 @@ The names below use the default `X-Traefix-` prefix, set by `headerPrefix`.
 
 | Key | Content |
 |:----|:--------|
+| `record_ver` | Version of the first TLS record, which is not the one of the ClientHello: most clients send `0301` there. Absent over QUIC. |
+| `records` | Count of TLS records the ClientHello is spread over: 1 for the common clients. |
 | `legacy_ver` | Legacy version field. |
+| `session_id_len`, `comp` | Length of the legacy session identifier (32 in the TLS 1.3 compatibility mode, 0 over QUIC), and the legacy compression methods, in decimal. |
 | `ciphers`, `exts` | Cipher suites, extension types. |
-| `groups`, `key_shares` | Supported groups, groups of the key shares. |
-| `sigalgs`, `versions` | Signature algorithms, supported versions. |
+| `ext_lens` | Length of the data of each extension, in the order of `exts`, in decimal. |
+| `groups`, `key_shares`, `key_share_lens` | Supported groups, groups of the key shares, and the length of each key share in bytes, in decimal (32 for X25519, 1216 for X25519MLKEM768). |
+| `sigalgs`, `sigalgs_cert`, `deleg_creds` | Signature algorithms, and the ones of the `signature_algorithms_cert` and `delegated_credential` extensions. |
+| `versions` | Supported versions. |
 | `point_formats`, `psk_modes` | EC point formats and PSK key exchange modes, in decimal. |
 | `cert_compress`, `record_limit` | Certificate compression algorithms (RFC 8879), record size limit (RFC 8449). |
+| `status_req`, `ticket_len`, `padding` | Type of the `status_request` extension (1 is OCSP), length of the session ticket (0 when the client only announces the support), length of the padding extension. Each one is absent with its extension. |
 | `alpn`, `alps` | ALPN protocols, application settings protocols. |
+| `max_frag`, `heartbeat` | Values of the `max_fragment_length` and `heartbeat` extensions, absent with them. |
+| `psk_ids`, `psk_binders` | Lengths of the identities and of the binders of the `pre_shared_key` extension, which a client resuming a session sends. |
 | `ech_ext` | `1` when an encrypted client hello extension is present, real or GREASE. |
+| `ech` | `outer-<kdf>-<aead>-<config>-<enc>-<payload>` for the outer form (RFC 9849): the KDF and the AEAD in hexadecimal, the configuration identifier, and the lengths of the encapsulated key and of the payload; `inner` for the inner form. |
+| `trailing` | Count of bytes after the extensions, which no version of TLS defines. Absent when there are none. |
+| `random`, `session_id` | Client random and legacy session identifier, in hexadecimal. They are random for each connection: they match a connection with a packet capture or a key log, and identify no client. They come last, and are the first keys a long header loses. |
 
 ### HTTP
 
 | Header | Content | Example |
 |:-------|:--------|:--------|
 | <a id="opt-sig-H2" href="#opt-sig-H2" title="#opt-sig-H2">`X-Traefix-H2`</a> | Akamai HTTP/2 fingerprint, HTTP/2 only. | `1:65536;2:0;4:6291456;6:262144\|15663105\|0\|m,a,s,p` |
-| <a id="opt-sig-H2-Detail" href="#opt-sig-H2-Detail" title="#opt-sig-H2-Detail">`X-Traefix-H2-Detail`</a> | `settings` (`id:value;…` in client order), `window_update`, `priority` (frames, `-` separated), `headers_priority` (`stream:exclusive:dependency:weight` of the first `HEADERS`), `first_headers_flags` (hexadecimal), `pseudo` (first letters, `-` separated). | `settings=1:65536;2:0;4:6291456;6:262144,window_update=15663105,priority=0,headers_priority=1:1:0:256,first_headers_flags=0x25,pseudo=m-a-s-p` |
+| <a id="opt-sig-H2-Detail" href="#opt-sig-H2-Detail" title="#opt-sig-H2-Detail">`X-Traefix-H2-Detail`</a> | `settings` (`id:value;…` in client order), `window_update`, `priority` (frames, `-` separated), `headers_priority` (`stream:exclusive:dependency:weight` of the first `HEADERS`), `first_headers_flags` (hexadecimal), `pseudo` (first letters, `-` separated), `frames` (the frames up to the first `HEADERS`, as `name:length` in the order sent, `0x` and the type for an unknown one), `first_stream` (stream of the first `HEADERS`). | `settings=1:65536;2:0;4:6291456;6:262144,window_update=15663105,priority=0,headers_priority=1:1:0:256,first_headers_flags=0x25,pseudo=m-a-s-p` |
 | <a id="opt-sig-H3" href="#opt-sig-H3" title="#opt-sig-H3">`X-Traefix-H3`</a> | `settings` in client order, GREASE included (`http3HeaderOrder`), `tp`: QUIC transport parameters in client order (`rawBytes`). | `settings=1:65536;7:100;6:65536,tp=max_idle_timeout:30000-max_udp_payload:1472-…-grease` |
 | <a id="opt-sig-Ja4h" href="#opt-sig-Ja4h" title="#opt-sig-Ja4h">`X-Traefix-Ja4h`</a>, `X-Traefix-Ja4h-R` | FoxIO JA4H of the request, hashed and raw, from the header order and case on the wire. Checked against the FoxIO tool. | `ge20nn020000_5594a17e7e7e_000000000000_000000000000`, `ge20nn020000_user-agent,accept__` |
 | <a id="opt-sig-Header-Order" href="#opt-sig-Header-Order" title="#opt-sig-Header-Order">`X-Traefix-Header-Order`</a> | Header names in the order and case the client sent, without pseudo-headers. The backend itself gets them reordered and canonicalized. | `Host,User-Agent,Accept,Accept-Language,Accept-Encoding,Cookie` |

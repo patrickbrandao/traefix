@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -516,7 +517,8 @@ func TestFingerprintEntryPoint_routers(t *testing.T) {
 
 		// The full detail, the default.
 		assert.Regexp(t, `^ver=1\.3,cipher=TLS_[A-Z0-9_]+,group=\w+,alpn=h2,resumed=0,ech=0,client_cert=0,sni=example\.com,hrr=0,ch_len=\d+$`, got["X-Edge-Tls"])
-		assert.Regexp(t, `^legacy_ver=0303,ciphers=[0-9a-f-]+,exts=`, got["X-Edge-Tls-Hello"])
+		assert.Regexp(t, `^record_ver=0301,records=1,legacy_ver=0303,session_id_len=32,comp=0,ciphers=[0-9a-f-]+,exts=[0-9a-f-]+,ext_lens=[0-9-]+,groups=`, got["X-Edge-Tls-Hello"])
+		assert.Regexp(t, `,ech_ext=0,random=[0-9a-f]{64},session_id=[0-9a-f]{64}$`, got["X-Edge-Tls-Hello"])
 		assert.Contains(t, got["X-Edge-Tls-Hello"], ",alpn=h2,")
 		assert.Regexp(t, `^771,`, got["X-Edge-Ja3-String"])
 		assert.Regexp(t, `^771,`, got["X-Edge-Ja3n-String"])
@@ -524,6 +526,7 @@ func TestFingerprintEntryPoint_routers(t *testing.T) {
 		assert.Regexp(t, `^t13d\d{4}h2_[0-9a-f]{12}_[0-9a-f]{12}$`, got["X-Edge-Ja4o"])
 		assert.True(t, strings.HasPrefix(got["X-Edge-Ja4h-R"], got["X-Edge-Ja4h"][:12]+"_"))
 		assert.Regexp(t, `^settings=[0-9:;]+,window_update=\d+,priority=0,`, got["X-Edge-H2-Detail"])
+		assert.Regexp(t, `,frames=settings:\d+(-[a-z_]+:\d+)*-headers:\d+,first_stream=1$`, got["X-Edge-H2-Detail"])
 		assert.Contains(t, got["X-Edge-Header-Order"], "user-agent")
 
 		total := 0
@@ -561,7 +564,11 @@ func TestFingerprintEntryPoint_routers(t *testing.T) {
 		// The JA4 of QUIC comes from the ClientHello the QUIC library gives to the TLS callback.
 		assert.Regexp(t, `^q13d\d{4}h3_`, got["X-Edge-Ja4"])
 		assert.Equal(t, "h3", got["X-Edge-Alpn"])
-		assert.Regexp(t, `^proto=udp,ipv=4,.*ttl=\d+,ttl_init=\d+,hops=\d+,dscp=0,ecn=\d,rtt_us=\d+,.*conn_age_us=\d+,req_seq=\d+$`, got["X-Edge-Transport"])
+		assert.Regexp(t, `^proto=udp,ipv=4,.*ttl=\d+,ttl_init=\d+,hops=\d+,dscp=0,ecn=\d,(ipopt=0,)?rtt_us=\d+,.*conn_age_us=\d+,req_seq=\d+$`, got["X-Edge-Transport"])
+		// Linux also hands over the IPv4 options of the datagram, none here.
+		if runtime.GOOS == "linux" {
+			assert.Contains(t, got["X-Edge-Transport"], ",ipopt=0,")
+		}
 		// The TTL of QUIC comes from the first Initial, as the QUIC library reports it.
 		assert.Regexp(t, `^\d+$`, got["X-Edge-Ttl"])
 		assert.NotEmpty(t, got["X-Edge-Server-Port"])
@@ -671,6 +678,8 @@ func TestFingerprintEntryPoint_http3(t *testing.T) {
 	assert.Equal(t, "h3", first["X-Edge-Proto"])
 	assert.Regexp(t, `^q13d\d{4}h3_`, first["X-Edge-Ja4"])
 	assert.Regexp(t, `^ge30nn\d\dptbr_`, first["X-Edge-Ja4h"])
+	// With rawBytes, the first Initial is read: its long header, and its first packet once decrypted.
+	assert.Regexp(t, `^proto=udp,ipv=4,quic_ver=1,initial_size=\d+,dcid_len=\d+,scid_len=\d+,initial_pkts=\d+,udp_len=\d+,token_len=0,pn_len=\d,pn=0,initial_rsv=0,initial_frames=[a-z-]*crypto[a-z-]*,`, first["X-Edge-Transport"])
 
 	// The client moves to another socket: the connection keeps its identifier.
 	path, err := conn.AddPath(newTransport())

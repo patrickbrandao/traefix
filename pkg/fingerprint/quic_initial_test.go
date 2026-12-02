@@ -349,3 +349,45 @@ func FuzzDecryptQUICInitials(f *testing.F) {
 		}
 	})
 }
+
+func TestDecryptQUICInitials_firstPacket(t *testing.T) {
+	dcid := mustHex(t, "8394c8f03e515708")
+	payload := []byte{quicFramePing}
+	payload = append(payload, cryptoFrame(0, []byte("hello"))...)
+	payload = append(payload, make([]byte, 40)...)
+	payload = append(payload, cryptoFrame(5, []byte("world"))...)
+
+	_, frames, first, err := decryptQUICInitials(sealInitial(t, quicVersion1, dcid, 7, payload))
+	require.NoError(t, err)
+	require.Len(t, frames, 2)
+	require.NotNil(t, first)
+
+	assert.Equal(t, 4, first.pnLen)
+	assert.Equal(t, uint64(7), first.pn)
+	assert.Zero(t, first.reserved)
+	assert.Zero(t, first.tokenLen)
+	// A run of padding frames counts once.
+	assert.Equal(t, []string{"ping", "crypto", "padding", "crypto"}, first.frames)
+
+	w := transportWriter{}
+	writeQUICInitial(&w, quicInitialInfo{
+		version: quicVersion1, size: 1250, dcidLen: 8, packets: 1, decrypted: true,
+		pnLen: first.pnLen, pn: first.pn, frames: first.frames,
+	})
+	assert.Equal(t, "quic_ver=1,initial_size=1250,dcid_len=8,scid_len=0,initial_pkts=1,udp_len=1258,token_len=0,"+
+		"pn_len=4,pn=7,initial_rsv=0,initial_frames=ping-crypto-padding-crypto", string(w.b))
+}
+
+func TestDecryptQUICInitials_quicGoClientFirstPacket(t *testing.T) {
+	datagrams := recordQUICClient(t, quic.Version1)
+	require.NotEmpty(t, datagrams)
+
+	_, _, first, err := decryptQUICInitials(datagrams[0])
+	require.NoError(t, err)
+	require.NotNil(t, first)
+
+	assert.Zero(t, first.pn)
+	assert.Zero(t, first.reserved)
+	assert.Zero(t, first.tokenLen)
+	assert.Contains(t, first.frames, "crypto")
+}

@@ -104,6 +104,14 @@ paths:
         environment. Line breaks in a value are written as `\n`. Same keys as `/info.json`.
       parameters:
         - $ref: '#/components/parameters/Env'
+        - name: section
+          in: query
+          description: >-
+            Sections to answer, separated by commas (`manifest`, `derived`, `analysis`, `traefix`, ...); all of them
+            when absent. `section=manifest` answers the same lines for every request, each attribute of the IP, TCP,
+            UDP, QUIC, TLS, HTTP/2 and HTTP/3 layers with its state, to compare two clients with a diff.
+          schema:
+            type: string
       responses:
         '200':
           description: Parameters of the request.
@@ -127,6 +135,14 @@ paths:
       description: The parameters of `/info.md`, as an object of strings, with the sections in order.
       parameters:
         - $ref: '#/components/parameters/Env'
+        - name: section
+          in: query
+          description: >-
+            Sections to answer, separated by commas (`manifest`, `derived`, `analysis`, `traefix`, ...); all of them
+            when absent. `section=manifest` answers the same lines for every request, each attribute of the IP, TCP,
+            UDP, QUIC, TLS, HTTP/2 and HTTP/3 layers with its state, to compare two clients with a diff.
+          schema:
+            type: string
       responses:
         '200':
           description: Parameters of the request.

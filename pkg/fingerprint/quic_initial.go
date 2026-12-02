@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 )
 
 // The client Initial packets of QUIC are protected with keys derived from public values (RFC 9001 section 5.2),
@@ -148,9 +149,16 @@ func isQUICInitial(version uint32, first byte) bool {
 // (RFC 9001 section 5.2 for QUIC v1, RFC 9369 for v2), and returns the destination connection ID of the first
 // Initial packet and the CRYPTO frames found. It never modifies datagram.
 func DecryptQUICInitials(datagram []byte) ([]byte, []QUICCryptoFrame, error) {
+	dcid, frames, _, err := decryptQUICInitials(datagram)
+	return dcid, frames, err
+}
+
+// decryptQUICInitials is DecryptQUICInitials, which also returns the first Initial packet it decrypted.
+func decryptQUICInitials(datagram []byte) ([]byte, []QUICCryptoFrame, *quicLongPacket, error) {
 	var (
 		dcid    []byte
 		frames  []QUICCryptoFrame
+		first   *quicLongPacket
 		lastErr error
 	)
 
@@ -182,14 +190,17 @@ func DecryptQUICInitials(datagram []byte) ([]byte, []QUICCryptoFrame, error) {
 			lastErr = err
 			continue
 		}
+		if first == nil {
+			first = pkt
+		}
 		frames = append(frames, got...)
 	}
 
 	if len(frames) == 0 && lastErr != nil {
-		return dcid, nil, lastErr
+		return dcid, nil, first, lastErr
 	}
 
-	return dcid, frames, nil
+	return dcid, frames, first, nil
 }
 
 type quicLongPacket struct {
@@ -200,6 +211,14 @@ type quicLongPacket struct {
 	// packet is the whole packet, header included, and pnOffset the offset of its packet number.
 	packet   []byte
 	pnOffset int
+	tokenLen int
+
+	// The fields below are known once the packet is decrypted: the reserved bits of the first byte, the length
+	// and the value of the packet number, and the kinds of the frames in order, a run of the same kind once.
+	reserved uint8
+	pnLen    int
+	pn       uint64
+	frames   []string
 }
 
 func parseQUICLongHeader(b []byte) (*quicLongPacket, []byte, error) {
@@ -246,6 +265,7 @@ func parseQUICLongHeader(b []byte) (*quicLongPacket, []byte, error) {
 			return nil, nil, errQUICTruncated
 		}
 		off += n + int(tokenLen)
+		p.tokenLen = int(tokenLen)
 	}
 
 	length, n := quicVarint(b[off:])
@@ -300,19 +320,31 @@ func (p *quicLongPacket) decrypt() ([]QUICCryptoFrame, error) {
 		return nil, fmt.Errorf("decrypting QUIC Initial packet: %w", err)
 	}
 
-	return parseQUICInitialFrames(payload)
+	p.reserved = pkt[0] >> 2 & 0x03
+	p.pnLen, p.pn = pnLen, pn
+
+	frames, kinds, err := parseQUICInitialFrames(payload)
+	p.frames = kinds
+	return frames, err
 }
 
 // parseQUICInitialFrames reads the frames an Initial packet may carry (RFC 9000 section 12.4), keeping the CRYPTO ones.
-func parseQUICInitialFrames(b []byte) ([]QUICCryptoFrame, error) {
+func parseQUICInitialFrames(b []byte) ([]QUICCryptoFrame, []string, error) {
 	var frames []QUICCryptoFrame
+	var kinds []string
+	kind := func(name string) {
+		if len(kinds) == 0 || kinds[len(kinds)-1] != name {
+			kinds = append(kinds, name)
+		}
+	}
 
 	for len(b) > 0 {
 		typ, n := quicVarint(b)
 		if n == 0 {
-			return nil, errQUICTruncated
+			return nil, kinds, errQUICTruncated
 		}
 		b = b[n:]
+		kind(quicFrameName(typ))
 
 		switch typ {
 		case quicFramePadding, quicFramePing:
@@ -322,7 +354,7 @@ func parseQUICInitialFrames(b []byte) ([]QUICCryptoFrame, error) {
 			for i := range vals {
 				v, n := quicVarint(b)
 				if n == 0 {
-					return nil, errQUICTruncated
+					return nil, kinds, errQUICTruncated
 				}
 				vals[i] = v
 				b = b[n:]
@@ -332,24 +364,24 @@ func parseQUICInitialFrames(b []byte) ([]QUICCryptoFrame, error) {
 				fields += 3
 			}
 			if fields > uint64(len(b)) {
-				return nil, errQUICTruncated
+				return nil, kinds, errQUICTruncated
 			}
 			for range fields {
 				_, n := quicVarint(b)
 				if n == 0 {
-					return nil, errQUICTruncated
+					return nil, kinds, errQUICTruncated
 				}
 				b = b[n:]
 			}
 		case quicFrameCrypto:
 			offset, n := quicVarint(b)
 			if n == 0 {
-				return nil, errQUICTruncated
+				return nil, kinds, errQUICTruncated
 			}
 			b = b[n:]
 			length, n := quicVarint(b)
 			if n == 0 || uint64(len(b)-n) < length {
-				return nil, errQUICTruncated
+				return nil, kinds, errQUICTruncated
 			}
 			b = b[n:]
 			frames = append(frames, QUICCryptoFrame{Offset: offset, Data: b[:length]})
@@ -359,21 +391,38 @@ func parseQUICInitialFrames(b []byte) ([]QUICCryptoFrame, error) {
 			for range 2 {
 				_, n := quicVarint(b)
 				if n == 0 {
-					return nil, errQUICTruncated
+					return nil, kinds, errQUICTruncated
 				}
 				b = b[n:]
 			}
 			reasonLen, n := quicVarint(b)
 			if n == 0 || uint64(len(b)-n) < reasonLen {
-				return nil, errQUICTruncated
+				return nil, kinds, errQUICTruncated
 			}
 			b = b[n+int(reasonLen):]
 		default:
-			return nil, fmt.Errorf("unexpected QUIC frame type %#x in an Initial packet", typ)
+			return nil, kinds, fmt.Errorf("unexpected QUIC frame type %#x in an Initial packet", typ)
 		}
 	}
 
-	return frames, nil
+	return frames, kinds, nil
+}
+
+// quicFrameName names the frames an Initial packet may carry (RFC 9000 section 12.4).
+func quicFrameName(typ uint64) string {
+	switch typ {
+	case quicFramePadding:
+		return "padding"
+	case quicFramePing:
+		return "ping"
+	case quicFrameACK, quicFrameACKECN:
+		return "ack"
+	case quicFrameCrypto:
+		return "crypto"
+	case quicFrameConnectionClose:
+		return "close"
+	}
+	return "0x" + strconv.FormatUint(typ, 16)
 }
 
 // QUICClientHelloAssembler reassembles the CRYPTO data of a connection, received out of order as Chrome sends it,

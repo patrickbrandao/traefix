@@ -73,9 +73,14 @@ linters:
       enable-all: true
     misspell:
       locale: US
-  exclusions: 
+  exclusions:
     presets:
       - comments
+    rules:
+      # The registries and the expected values of the tests repeat names by nature.
+      - path: (_test|registry|tlsnames)\.go
+        linters:
+          - goconst
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0

@@ -1287,6 +1287,30 @@
     });
     root.appendChild(card('Demais cabeçalhos', order.length > 1 ? 'Na ordem em que o navegador os enviou (X-Forwarded-* e similares são do proxy).' : null, [t2]));
 
+    // Computed by the server from the headers above (infopage/derived.go), the same values as /info.md.
+    if ((data.derived || []).length) {
+      var t3 = el('table');
+      data.derived.forEach(function (d) {
+        t3.appendChild(el('tr', null, [el('th', { text: d.key }), el('td', null, [valueCell(d.value)])]));
+      });
+      root.appendChild(card('Valores derivados', 'Calculados pelo infopage a partir dos cabeçalhos do Traefix: nomes, somas e leituras, nada medido de novo. Os mesmos de /info.md e /info.json.', [t3]));
+    }
+
+    // Every attribute of each layer with its state, the same lines for every visitor: two clients are compared
+    // with a diff of /info.md?section=manifest.
+    if ((data.manifest || []).length && own.length) {
+      var t4 = el('table');
+      data.manifest.forEach(function (d) {
+        var state = d.value.split(' ')[0];
+        var cls = state === 'present' ? 'ok' : state === 'absent' ? 'info' : 'warn';
+        t4.appendChild(el('tr', null, [
+          el('th', { text: d.key }),
+          el('td', null, [badge(state, state === 'not_applicable' ? '' : cls), document.createTextNode(' ' + d.value.slice(state.length + 1))])
+        ]));
+      });
+      root.appendChild(card('Manifesto dos protocolos', 'Tudo o que os cabeçalhos IP, TCP, UDP, QUIC, TLS e HTTP/2 e HTTP/3 podem trazer na abertura da conexão (RFCs e registros da IANA), com o estado de cada item: present (o cliente enviou), absent (não enviou), not_collected (o Traefix não informa) e not_applicable (de outro protocolo). As linhas são as mesmas para todo visitante: compare dois clientes com um diff de /info.md?section=manifest.', [t4]));
+    }
+
     var fs = fullScore(b);
     if (fs) root.appendChild(scoreTable(fs));
 

@@ -22,7 +22,15 @@ const (
 	tlsExtALPN              = 16
 	tlsExtSupportedVersions = 43
 
+	tlsExtMaxFragmentLength = 1
+	tlsExtStatusRequest     = 5
+	tlsExtHeartbeat         = 15
+	tlsExtPreSharedKey      = 41
+	tlsExtPadding           = 21
 	tlsExtCertCompression   = 27
+	tlsExtDelegatedCreds    = 34
+	tlsExtSessionTicket     = 35
+	tlsExtSignatureAlgsCert = 50
 	tlsExtRecordSizeLimit   = 28
 	tlsExtPSKModes          = 45
 	tlsExtKeyShare          = 51
@@ -61,6 +69,41 @@ type ClientHello struct {
 	ALPS []string
 	// ECH tells whether the ClientHello carries an encrypted client hello extension, real or GREASE.
 	ECH bool
+	// Random and SessionID are the client random and the legacy session identifier, which a TLS 1.3 client fills
+	// with random bytes in the compatibility mode.
+	Random, SessionID []byte
+	// CompressionMethods are the legacy compression methods.
+	CompressionMethods []uint8
+	// KeyShareLens are the lengths of the key shares, in the order of KeyShareGroups.
+	KeyShareLens []int
+	// SignatureAlgorithmsCert and DelegatedCredentials are the algorithms of the signature_algorithms_cert and
+	// delegated_credential extensions.
+	SignatureAlgorithmsCert, DelegatedCredentials []uint16
+	// PaddingLen and SessionTicketLen are the lengths of the padding and session_ticket extensions, and
+	// StatusRequestType the type of the status_request extension: -1 when absent.
+	PaddingLen, SessionTicketLen, StatusRequestType int
+	// ExtensionLens are the lengths of the data of the extensions, in the order of Extensions.
+	ExtensionLens []int
+	// TrailingLen is the count of bytes after the extensions, which no version of TLS defines.
+	TrailingLen int
+	// MaxFragmentLength and HeartbeatMode are the values of the max_fragment_length and heartbeat extensions,
+	// -1 when absent.
+	MaxFragmentLength, HeartbeatMode int
+	// PSKIdentityLens and PSKBinderLens are the lengths of the identities and of the binders of the
+	// pre_shared_key extension, which a client resuming a session sends.
+	PSKIdentityLens, PSKBinderLens []int
+	// ECHOuter describes an outer encrypted client hello extension (RFC 9849): the KDF, the AEAD, the
+	// configuration identifier, and the lengths of the encapsulated key and of the payload. ECHInner is set for
+	// the empty inner form.
+	ECHOuter *ECHOuter
+	ECHInner bool
+}
+
+// ECHOuter holds the fields of an outer encrypted client hello extension.
+type ECHOuter struct {
+	KDF, AEAD          uint16
+	ConfigID           uint8
+	EncLen, PayloadLen int
 }
 
 // isGREASE reports whether v is a GREASE value of RFC 8701, which clients send at random to keep servers tolerant,
@@ -204,11 +247,15 @@ func ParseClientHelloMessage(msg []byte) (*ClientHello, error) {
 		return nil, errClientHelloTruncated
 	}
 
-	h := &ClientHello{LegacyVersion: uint16(body.u16()), RecordSizeLimit: -1}
-	body.bytes(32)
-	body.vec(1)
+	h := &ClientHello{
+		LegacyVersion: uint16(body.u16()), RecordSizeLimit: -1,
+		PaddingLen: -1, SessionTicketLen: -1, StatusRequestType: -1,
+		MaxFragmentLength: -1, HeartbeatMode: -1,
+	}
+	h.Random = slices.Clone(body.bytes(32))
+	h.SessionID = slices.Clone(body.vec(1).b)
 	h.CipherSuites = body.vec(2).u16s()
-	body.vec(1)
+	h.CompressionMethods = slices.Clone(body.vec(1).b)
 	if body.err {
 		return nil, errors.New("malformed ClientHello")
 	}
@@ -222,6 +269,7 @@ func ParseClientHelloMessage(msg []byte) (*ClientHello, error) {
 	if body.err {
 		return nil, errors.New("malformed ClientHello extensions")
 	}
+	h.TrailingLen = len(body.b)
 	for len(exts.b) > 0 {
 		typ := uint16(exts.u16())
 		data := exts.vec(2)
@@ -229,6 +277,7 @@ func ParseClientHelloMessage(msg []byte) (*ClientHello, error) {
 			return nil, errors.New("malformed ClientHello extension")
 		}
 		h.Extensions = append(h.Extensions, typ)
+		h.ExtensionLens = append(h.ExtensionLens, len(data.b))
 
 		var bad bool
 		switch typ {
@@ -477,12 +526,13 @@ func (h *ClientHello) parseExtra(typ uint16, data *reader) {
 	case tlsExtKeyShare:
 		shares := data.vec(2)
 		var groups []uint16
+		var lens []int
 		for len(shares.b) > 0 && !shares.err {
 			groups = append(groups, uint16(shares.u16()))
-			shares.vec(2)
+			lens = append(lens, len(shares.vec(2).b))
 		}
 		if !shares.err && !data.err {
-			h.KeyShareGroups = groups
+			h.KeyShareGroups, h.KeyShareLens = groups, lens
 		}
 	case tlsExtPSKModes:
 		if list := data.vec(1); !data.err {
@@ -508,6 +558,69 @@ func (h *ClientHello) parseExtra(typ uint16, data *reader) {
 		}
 	case tlsExtEncryptedHello:
 		h.ECH = true
+		h.parseECH(data)
+	case tlsExtMaxFragmentLength:
+		if v := data.u8(); !data.err {
+			h.MaxFragmentLength = v
+		}
+	case tlsExtHeartbeat:
+		if v := data.u8(); !data.err {
+			h.HeartbeatMode = v
+		}
+	case tlsExtPreSharedKey:
+		h.parsePSK(data)
+	case tlsExtSignatureAlgsCert:
+		list := data.vec(2)
+		if algs := list.u16s(); !data.err && !list.err {
+			h.SignatureAlgorithmsCert = algs
+		}
+	case tlsExtDelegatedCreds:
+		list := data.vec(2)
+		if algs := list.u16s(); !data.err && !list.err {
+			h.DelegatedCredentials = algs
+		}
+	case tlsExtPadding:
+		h.PaddingLen = len(data.b)
+	case tlsExtSessionTicket:
+		h.SessionTicketLen = len(data.b)
+	case tlsExtStatusRequest:
+		if v := data.u8(); !data.err {
+			h.StatusRequestType = v
+		}
+	}
+}
+
+// parseECH reads an encrypted client hello extension (RFC 9849 section 5): the type, then for the outer form the
+// cipher suite, the configuration identifier, the encapsulated key and the payload.
+func (h *ClientHello) parseECH(data *reader) {
+	switch data.u8() {
+	case 0:
+		o := &ECHOuter{KDF: uint16(data.u16()), AEAD: uint16(data.u16()), ConfigID: uint8(data.u8())}
+		o.EncLen = len(data.vec(2).b)
+		o.PayloadLen = len(data.vec(2).b)
+		if !data.err {
+			h.ECHOuter = o
+		}
+	case 1:
+		h.ECHInner = !data.err
+	}
+}
+
+// parsePSK reads the pre_shared_key extension (RFC 8446 section 4.2.11): the identities, each with its
+// obfuscated ticket age, then the binders.
+func (h *ClientHello) parsePSK(data *reader) {
+	identities := data.vec(2)
+	var ids, binders []int
+	for len(identities.b) > 0 && !identities.err {
+		ids = append(ids, len(identities.vec(2).b))
+		identities.bytes(4)
+	}
+	list := data.vec(2)
+	for len(list.b) > 0 && !list.err {
+		binders = append(binders, len(list.vec(1).b))
+	}
+	if !identities.err && !list.err && !data.err {
+		h.PSKIdentityLens, h.PSKBinderLens = ids, binders
 	}
 }
 

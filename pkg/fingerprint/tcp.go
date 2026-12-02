@@ -113,11 +113,45 @@ type SYN struct {
 	FastOpen bool
 	// Options are the kinds of the TCP options, in order, as in JA4T, e.g. 2-4-8-1-3.
 	Options string
+
+	// FragWord is the IPv4 flags and fragment offset field: reserved bit, DF, MF and the 13 bits of the offset.
+	FragWord uint16
+	// IPChecksum is the IPv4 header checksum, as received.
+	IPChecksum uint16
+	// Flags are the 12 bits after the data offset of the TCP header: the reserved bits, AE and the 8 flags.
+	Flags uint16
+	// Seq, Ack and Urgent are the sequence number, the acknowledgment number and the urgent pointer.
+	Seq, Ack uint32
+	Urgent   uint16
+	// Checksum is the TCP checksum, as received.
+	Checksum uint16
+	// HeaderLen is the length of the TCP header with its options, and PayloadLen the length of the data after it.
+	HeaderLen, PayloadLen int
+	// TSVal and TSEcr are the values of the timestamps option.
+	TSVal, TSEcr uint32
+	// RawOptions are the bytes of the TCP options, padding included.
+	RawOptions []byte
+	// IPOptions are the bytes of the IPv4 options.
+	IPOptions []byte
+	// IPv6Extensions are the types of the IPv6 extension headers between the IPv6 header and the TCP header, in
+	// order, and IPv6ExtensionsRaw their bytes. With extension headers there is no p0f signature, as p0f does not
+	// read such a packet.
+	IPv6Extensions    []uint8
+	IPv6ExtensionsRaw []byte
 }
 
 // ParseSYN reads the SYN packet, from its IP header.
 func ParseSYN(packet []byte) (*SYN, error) {
 	p, err := parseP0FPacket(packet)
+	var ext []uint8
+	var extRaw []byte
+	if errors.Is(err, errSYNNotTCP) {
+		if spliced, chain, ok := spliceIPv6Extensions(packet); ok {
+			ext, extRaw = chain, packet[40:40+len(packet)-len(spliced)]
+			packet = spliced
+			p, err = parseP0FPacket(packet)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -143,6 +177,26 @@ func ParseSYN(packet []byte) (*SYN, error) {
 		MSS:          -1,
 		WScale:       -1,
 		ECN:          p.flags&(tcpFlagECE|tcpFlagCWR) == tcpFlagECE|tcpFlagCWR,
+		Flags:        binary.BigEndian.Uint16(p.tcp[12:14]) & 0x0fff,
+		Seq:          p.seq,
+		Ack:          binary.BigEndian.Uint32(p.tcp[8:12]),
+		Checksum:     binary.BigEndian.Uint16(p.tcp[16:18]),
+		Urgent:       binary.BigEndian.Uint16(p.tcp[18:20]),
+		HeaderLen:    len(p.tcp),
+		PayloadLen:   p.payLen,
+		TSVal:        p.ts1,
+		TSEcr:        p.ts2,
+		RawOptions:   p.tcp[20:],
+	}
+	if p.ipVersion == 4 {
+		syn.FragWord = binary.BigEndian.Uint16(packet[6:8])
+		syn.IPChecksum = binary.BigEndian.Uint16(packet[10:12])
+		syn.IPOptions = packet[20 : 20+int(p.ipOptLen)]
+	}
+	if len(ext) > 0 {
+		syn.IPv6Extensions, syn.IPv6ExtensionsRaw = ext, extRaw
+		syn.Length += len(extRaw)
+		syn.P0F = ""
 	}
 	for _, k := range p.layout {
 		switch k {
@@ -164,6 +218,71 @@ func ParseSYN(packet []byte) (*SYN, error) {
 	}
 
 	return syn, nil
+}
+
+// The IPv6 extension headers (RFC 8200 section 4, and the IANA registry of the extension header types).
+const (
+	ipv6HopByHop    = 0
+	ipv6Routing     = 43
+	ipv6Fragment    = 44
+	ipv6AH          = 51
+	ipv6DestOptions = 60
+	ipv6Mobility    = 135
+	ipv6HIP         = 139
+	ipv6Shim6       = 140
+
+	// maxIPv6Extensions bounds the chain: RFC 8200 expects each header once, the destination options twice.
+	maxIPv6Extensions = 8
+)
+
+// spliceIPv6Extensions follows the extension headers of an IPv6 packet up to its TCP header, and returns the packet
+// without them, as a packet whose IPv6 header is followed by the TCP header, with the types of the headers it
+// removed, in order. It reports false when the packet has none, does not reach a TCP header, or is a fragment
+// other than the first one.
+func spliceIPv6Extensions(packet []byte) ([]byte, []uint8, bool) {
+	if len(packet) < 40 || packet[0]>>4 != 6 {
+		return nil, nil, false
+	}
+	total := min(len(packet), int(binary.BigEndian.Uint16(packet[4:6]))+40)
+
+	var chain []uint8
+	next, off := packet[6], 40
+	for next != 6 {
+		if len(chain) == maxIPv6Extensions || off+8 > total {
+			return nil, nil, false
+		}
+		var size int
+		switch next {
+		case ipv6HopByHop, ipv6Routing, ipv6DestOptions, ipv6Mobility, ipv6HIP, ipv6Shim6:
+			size = (int(packet[off+1]) + 1) * 8
+		case ipv6Fragment:
+			if binary.BigEndian.Uint16(packet[off+2:off+4])&0xfff8 != 0 {
+				return nil, nil, false
+			}
+			size = 8
+		case ipv6AH:
+			size = (int(packet[off+1]) + 2) * 4
+		default:
+			return nil, nil, false
+		}
+		if off+size > total {
+			return nil, nil, false
+		}
+		chain = append(chain, next)
+		next = packet[off]
+		off += size
+	}
+	if len(chain) == 0 {
+		return nil, nil, false
+	}
+
+	spliced := make([]byte, 0, 40+total-off)
+	spliced = append(spliced, packet[:40]...)
+	spliced = append(spliced, packet[off:total]...)
+	spliced[6] = 6
+	binary.BigEndian.PutUint16(spliced[4:6], uint16(total-off))
+
+	return spliced, chain, true
 }
 
 // ja4t formats the window, the option kinds, the MSS and the window scale of a TCP header, as the FoxIO tool does
@@ -266,7 +385,7 @@ type p0fPacket struct {
 	eolPad       uint8
 	mss          uint16
 	wscale       uint8
-	ts1          uint32
+	ts1, ts2     uint32
 	payLen       int
 	tcp          []byte
 }
@@ -461,7 +580,8 @@ func (p *p0fPacket) parseOptions(opt []byte) {
 			if p.ts1 == 0 {
 				p.quirks |= quirkZeroTS1
 			}
-			if p.flags&(tcpFlagSYN|tcpFlagACK|tcpFlagFIN|tcpFlagRST) == tcpFlagSYN && binary.BigEndian.Uint32(opt[i+5:i+9]) != 0 {
+			p.ts2 = binary.BigEndian.Uint32(opt[i+5 : i+9])
+			if p.flags&(tcpFlagSYN|tcpFlagACK|tcpFlagFIN|tcpFlagRST) == tcpFlagSYN && p.ts2 != 0 {
 				p.quirks |= quirkNZTS2
 			}
 			i += 9

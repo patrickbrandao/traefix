@@ -55,6 +55,13 @@ type udpRecord struct {
 	TTL  *int `json:"ttl,omitempty"`
 	DSCP *int `json:"dscp,omitempty"`
 	ECN  *int `json:"ecn,omitempty"`
+	// FlowLabel is the IPv6 flow label, when the kernel reports it.
+	FlowLabel *int `json:"flowLabel,omitempty"`
+	// IPv6Extensions are the types of the IPv6 extension headers in order, and IPv6ExtensionsRaw their bytes.
+	IPv6Extensions    []int  `json:"ipv6Extensions,omitempty"`
+	IPv6ExtensionsRaw []byte `json:"ipv6ExtensionsRaw,omitempty"`
+	// IPOptions are the bytes of the IPv4 options.
+	IPOptions []byte `json:"ipOptions,omitempty"`
 }
 
 func newUDPRecord(h quic.IPHeaderInfo) *udpRecord {
@@ -65,6 +72,19 @@ func newUDPRecord(h quic.IPHeaderInfo) *udpRecord {
 	if h.HasTOS {
 		rec.DSCP = new(int(h.TOS >> 2))
 		rec.ECN = new(int(h.TOS & 0x3))
+	}
+	if h.HasFlowLabel {
+		rec.FlowLabel = new(int(h.FlowLabel))
+	}
+	if h.HasExtensionHeaders {
+		types, raw := quicIPv6Extensions(h.ExtensionHeaders)
+		for _, t := range types {
+			rec.IPv6Extensions = append(rec.IPv6Extensions, int(t))
+		}
+		rec.IPv6ExtensionsRaw = raw
+	}
+	if h.HasOptions {
+		rec.IPOptions = h.Options
 	}
 	return rec
 }
@@ -106,6 +126,9 @@ func (r *connectionRecord) size() int {
 	}
 	if r.TCP != nil {
 		n += 160 + 4*len(r.TCP.SYN)/3
+	}
+	if r.UDP != nil {
+		n += 96 + 4*len(r.UDP.IPv6Extensions) + 4*(len(r.UDP.IPv6ExtensionsRaw)+len(r.UDP.IPOptions))/3
 	}
 	return n
 }

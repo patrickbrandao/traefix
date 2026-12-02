@@ -33,11 +33,15 @@ Returns the infopage information (and some extra information) as JSON.
 
 The optional `env` query parameter can be set to `true` to add the environment variables to the response.
 
-#### `/info.md[?env=true]` and `/info.json[?env=true]`
+#### `/info.md[?env=true][&section=a,b]` and `/info.json[?env=true][&section=a,b]`
 
 Every parameter infopage knows about the request, for automated tests: server, request line, query, cookie names,
 direct TLS, every header, the client header order, each Traefix header with its `key=value` fields split, the client
-read from the User-Agent, the automation score with each rule, the session and, with `env=true`, the environment.
+read from the User-Agent, the values derived from the Traefix headers, the TCP/IP evaluation, the manifest of every
+attribute of the IP, TCP, UDP, QUIC, TLS, HTTP/2 and HTTP/3 layers with its state (`present`, `absent`, `not_collected`,
+`not_applicable`; see [MANIFEST.md](MANIFEST.md)), the automation score with each rule, the session and, with
+`env=true`, the environment. `section` keeps only the named sections: `/info.md?section=manifest` of two clients is
+compared with a diff.
 `/info.md` writes one `- key: value` line per parameter under `## section` headings; `/info.json` returns the same
 keys in `{"version", "sections", "params"}`, with `params` as a flat object of strings.
 

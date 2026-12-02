@@ -16,7 +16,7 @@ Você é o responsável pelo fork **traefix-quic-go** do módulo `github.com/qui
   `replace github.com/quic-go/quic-go => github.com/patrickbrandao/traefix-quic-go <tag>`.
 - Branch `traefix` = release oficial em uso + commits locais, um por mudança, com a mensagem terminando
   em "(Traefix)". O `TRAEFIX.md` da raiz do fork descreve o modelo.
-- Tags `<versão oficial>-traefix.<n>`: base `v0.65.0` hoje, tag `v0.65.0-traefix.2`.
+- Tags `<versão oficial>-traefix.<n>`: base `v0.65.0` hoje, tag `v0.65.0-traefix.3`.
 - No Traefix, `scripts/traefix/check-forks.sh` exige que o `require` de `github.com/quic-go/quic-go` seja igual à base da
   tag do `replace`; o `docker-build.sh` e o `deploy-dev.sh` rodam essa verificação.
 
@@ -33,6 +33,15 @@ Mudanças locais no fork:
   `sys_conn_oob.go`. Usado por `QUICConnContext` para `X-Traefix-Ttl`, as chaves `ttl`/`dscp`/`ecn` do
   `Transport` e o objeto `udp` do registro. Testes: `TestReadIPHeaderInfo`, `TestParseTTLMsg`,
   `integrationtests/self/first_packet_test.go`. No macOS, IPv4 num socket IPv6 não traz o TTL.
+- `IPHeaderInfo` com `FlowLabel`, `ExtensionHeaders` e `Options` (desde `v0.65.0-traefix.3`), cada um com o seu
+  `Has`: flow label por `IPV6_FLOWINFO` e opções IPv4 por `IP_RECVOPTS` (só Linux; os BSD aceitam `IP_RECVOPTS` e
+  nunca o atendem em UDP), cabeçalhos de extensão hop-by-hop, routing e destination options por
+  `IPV6_RECVHOPOPTS`/`IPV6_RECVRTHDR`/`IPV6_RECVDSTOPTS` (Linux, macOS e FreeBSD; conferido só no Linux, porque
+  enviar um pacote desses no macOS exige root). O buffer das mensagens de controle passou de 128 para 512 bytes;
+  com `MSG_CTRUNC` nenhum dos três é informado. Usado por `writeQUICIPHeader` (`flow_label`, `ip6_ext`,
+  `ip6_ext_hex`, `ipopt`, `ip_opts_hex` do `Transport`) e pelo objeto `udp` do registro. Testes:
+  `TestReadIPv4Options`, `TestReadIPv6ExtensionHeaders`, `TestReadIPv6FlowLabel`, `TestCompleteIPHeaderInfo`.
+  DF, identificação IPv4 e checksum UDP não têm interface de socket.
 
 ## Regras
 

@@ -96,11 +96,23 @@ func (r *connectionRecord) appendJSON(b []byte) []byte {
 		for _, f := range []struct {
 			key string
 			v   *int
-		}{{"ttl", u.TTL}, {"dscp", u.DSCP}, {"ecn", u.ECN}} {
+		}{{"ttl", u.TTL}, {"dscp", u.DSCP}, {"ecn", u.ECN}, {"flowLabel", u.FlowLabel}} {
 			if f.v != nil {
 				b = strconv.AppendInt(appendKey(b, f.key), int64(*f.v), 10)
 			}
 		}
+		if len(u.IPv6Extensions) > 0 {
+			b = append(appendKey(b, "ipv6Extensions"), '[')
+			for i, t := range u.IPv6Extensions {
+				if i > 0 {
+					b = append(b, ',')
+				}
+				b = strconv.AppendInt(b, int64(t), 10)
+			}
+			b = append(b, ']')
+		}
+		b = appendOptBytes(b, "ipv6ExtensionsRaw", u.IPv6ExtensionsRaw)
+		b = appendOptBytes(b, "ipOptions", u.IPOptions)
 		b = closeObject(b, start)
 	}
 

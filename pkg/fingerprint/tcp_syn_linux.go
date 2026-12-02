@@ -111,6 +111,13 @@ func readTCPLive(c *net.TCPConn) (*tcpLive, error) {
 			timestamps: info.Options&tcpiOptTimestamps != 0,
 			sack:       info.Options&tcpiOptSACK != 0,
 			ecn:        info.Options&tcpiOptECN != 0,
+			wscale:     info.Options&tcpiOptWScale != 0,
+			sndWnd:     -1,
+		}
+		// tcpi_snd_wnd came with Linux 5.4: an older kernel leaves it at zero, which no open connection has
+		// right after its handshake.
+		if info.Snd_wnd != 0 {
+			live.sndWnd = int64(info.Snd_wnd)
 		}
 		if info.Options&tcpiOptWScale != 0 {
 			live.sndWScale, live.rcvWScale = int(wscale&0xf), int(wscale>>4)

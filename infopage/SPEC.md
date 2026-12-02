@@ -24,7 +24,7 @@ gRPC). Acrescenta:
 | `/assets/*` | `app.js` e `style.css` embutidos no binário (`static/`, `go:embed`). Sem listagem de diretório. |
 | `/api` | JSON do whoami com os campos novos `proto`, `prefix`, `time` (RFC 3339 UTC) e `score` (pontuação passiva). |
 | `/api/session` | Requisições da sessão do cookie `infopage_sid` (veja "Requisições da sessão"), em JSON: número, horário, método, caminho, `Sec-Fetch-Dest`, status, protocolo, ID da conexão, `accepted`, `req_seq`, transporte e o `X-Traefix-Timing`. Nunca devolve o identificador da sessão. `no-store`. |
-| `/info.md` | Todos os parâmetros da requisição em Markdown, uma linha `- chave: valor` por parâmetro sob `## seção`: `infopage`, `server`, `request` (com `query.*` e os nomes dos cookies), `tls` (só com TLS no próprio infopage), `header`, `header_order` (do `<prefixo>Header-Order`), `traefix` (cada cabeçalho com o prefixo, em minúsculas, e os campos `chave=valor` separados: `traefix.timing.tcp_rtt_us`), `client`, `score`, `rule` (cada regra da pontuação), `session` (com o cookie) e `env` (só com `env=true`). Quebras de linha viram `\n`. Formato `infopage.info/v1`; código em `info.go`. |
+| `/info.md` | Todos os parâmetros da requisição em Markdown, uma linha `- chave: valor` por parâmetro sob `## seção`: `infopage`, `server`, `request` (com `query.*` e os nomes dos cookies), `tls` (só com TLS no próprio infopage), `header`, `header_order` (do `<prefixo>Header-Order`), `traefix` (cada cabeçalho com o prefixo, em minúsculas, e os campos `chave=valor` separados: `traefix.timing.tcp_rtt_us`), `client`, `derived` (o que o infopage calcula desses cabeçalhos: nomes, somas e leituras, em `derived.go`), `analysis` (a avaliação TCP/IP, com `state`, `name`, `value` e `text` por item), `manifest` (todo atributo possível de IP, TCP, UDP, QUIC, TLS, HTTP/2 e HTTP/3 com o estado `present`, `absent`, `not_collected` ou `not_applicable`, as mesmas linhas em toda requisição, veja [MANIFEST.md](MANIFEST.md)), `score`, `rule` (cada regra da pontuação), `session` (com o cookie) e `env` (só com `env=true`). Quebras de linha viram `\n`. Formato `infopage.info/v1`; código em `info.go`. |
 | `/info.json` | Os mesmos parâmetros, em `{version, sections, params}`, com `params` plano (`"traefix.tls.ver": "1.3"`). |
 | texto (curl) | Acrescenta `Automation-Score`, `Automation-Known-TLS` e uma linha `Automation-Rule` por regra com pontos. |
 
@@ -104,6 +104,10 @@ em português do Brasil. A aba ativa fica no fragmento (`#tecnico`).
   mesmo os que a página ainda não conhece. Valores no formato `chave=valor,…` (Tls, Transport, Timing,
   H2-Detail, H3, Tls-Hello) viram sub-tabela automaticamente.
 - **Demais cabeçalhos**: na ordem enviada pelo cliente quando há `<prefixo>Header-Order`.
+- **Valores derivados**: as chaves `derived.*` do `/info.md`, calculadas no servidor e embutidas na página
+  (`derived` em `infopage-data` e em `/api`; `analysis` traz a avaliação TCP/IP).
+- **Manifesto dos protocolos**: as linhas `manifest.*`, com o estado de cada uma em destaque (`manifest` em
+  `infopage-data` e em `/api`). Só aparece com cabeçalhos do Traefix.
 - **Navegador**: `navigator`, Client Hints de alta entropia, `Intl`, tela, media queries, Network
   Information, Navigation Timing, WebGL, recursos, armazenamento, relógio (diferença para o servidor).
 - **Servidor infopage**: nome, hostname, IPs.
@@ -139,6 +143,36 @@ streaming e o processo usa `GOMEMLIMIT` de 40 MiB por padrão; no container de 6
 atualização e 37 MB estável (medido com `docker run --memory=64m`).
 
 Clientes medidos (JA4) vêm da base própria do finger-sniffer (`known_clients.json`) e dos goldens.
+
+## Manifesto dos protocolos
+
+`manifest.go` escreve uma linha para cada atributo que os cabeçalhos IP, TCP, UDP, QUIC, TLS, HTTP/2 e HTTP/3
+podem trazer, presente ou não, a partir dos registros da IANA (`registry.go`, gerado dos CSVs). O inventário, os
+estados, o que não é coletado e como ler um diff estão em [MANIFEST.md](MANIFEST.md). `/info.md?section=manifest`
+(e `/info.json`) responde só essa seção; `section` aceita vários nomes separados por vírgula.
+
+Um registro da IANA que ganha um código novo pede regenerar `registry.go`; um campo novo do Traefix que descreve
+um atributo do manifesto pede a linha correspondente em `manifest.go`.
+
+## Valores derivados e avaliação
+
+`derived.go` calcula, só a partir dos cabeçalhos do Traefix, o que as páginas públicas de análise de conexão
+mostram prontas; nada é medido de novo. A tabela de equivalência, parâmetro por parâmetro, e os erros dessas
+páginas que o infopage não repete estão em [ANALYZERS.md](ANALYZERS.md).
+
+| Grupo | Chaves | De onde |
+|---|---|---|
+| `derived.ip.*` | `version`, `is_ipv6`, `kind`, `tos`, `dscp_name`, `ecn_name`, `protocol`, `header_len`, `ihl`, `payload_len`, `next_header`, `rf`, `df`, `mf`, `frag_offset` | `Src-Ip`; `dscp`, `ecn`, `ipopt`, `ip_frag`, `syn_len` do `Transport` |
+| `derived.tcp.*` | `flags`, `flags_names`, `data_offset`, `options_len`, `options`, `options_padding`, `rwin_max`, `rwin_ceiling_mbps`, `win_mss_multiple`, `window_raw`, `syn_time_est` | `syn_flags`, `syn_hdr_len`, `syn_opts_hex`, `syn_win`, `syn_wscale`, `syn_mss`, `wnd_snd`, `wscale_snd`, `accepted`, `rtt_syn_us` |
+| `derived.mtu.*` | `estimate`, `base`, `payload`, `overhead`, `gap`, `grade`, `class`, `reading`, `server`, `server_route` | `syn_mss` ou `max_udp_payload` do `H3`; `mss_adv`, `opt_ts`, `pmtu` |
+| `derived.rtt.*` | `path_us`, `path_ms`, `path_source`, `smoothed_ms`, `var_ms` | `rtt_min_us`, `tcp_rtt_us`, `rtt_syn_us`, `quic_min_rtt_us`, `quic_rtt_us`, `rtt_us`, `rttvar_us` |
+| `derived.os.*` | `ttl_family`, `tcp_stack`, `user_agent`, `mismatch` | `ttl_init`, `syn_win`, `syn_opts`, `User-Agent` |
+| `derived.tls.*` | `version_code`, `legacy_version_code`, `record_version_code`, `ciphers_names`, `exts_names`, `groups_names`, `key_shares_names`, `sigalgs_names`, `versions_names`, `cert_compress_names`, `peetprint`, `peetprint_hash` | `Tls`, `Tls-Hello` (nomes da IANA em `tlsnames.go`; valor sem nome fica `0xNNNN`) |
+| `derived.h2.*` | `akamai_hash`, `settings_names`, `window_update`, `pseudo_names` | `H2` |
+| `analysis.<item>.*` | `latency`, `mtu`, `window_scale`, `sack`, `timestamps`, `ecn`, `tfo`, `hops`, `df`, `ip_options`, `ip_ecn`, `dscp`, `retrans` | Critérios de [CRITERIA.md](CRITERIA.md), os mesmos do cartão "Avaliação TCP/IP" |
+
+Uma chave só aparece quando o cabeçalho de origem veio: sem `fingerprint.tcp` não há `derived.tcp.*`.
+`derived.tls.peetprint` não sai de um `Tls-Hello` cortado (`truncated=1`).
 
 ## Regra de propagação
 

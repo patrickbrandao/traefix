@@ -427,7 +427,7 @@ func osStack(os string) string {
 }
 
 var stackNames = map[string]string{
-	stackApple: "Apple (macOS/iOS)", osLinux: "Linux/Android", osWindows: "Windows",
+	stackApple: "Apple (macOS/iOS)", osLinux: "Linux/Android", osWindows: nameWindows,
 }
 
 // synStack recognizes the SYN of the three stacks the goldens hold (tcp/*.ja4.jsonl and the FoxIO Windows
@@ -732,8 +732,8 @@ func (s *scorer) tlsVersion(v string) {
 		s.unknown("TLS-VER", famTLS, "Versão do TLS", 20, "Sem X-Traefix-Tls.")
 		return
 	}
-	r := scoreResult{ID: "TLS-VER", Family: famTLS, Name: "Versão do TLS", Value: v, Expected: "1.3", Weight: 20, State: stIdeal}
-	if v != "1.3" {
+	r := scoreResult{ID: "TLS-VER", Family: famTLS, Name: "Versão do TLS", Value: v, Expected: tls13Short, Weight: 20, State: stIdeal}
+	if v != tls13Short {
 		r.State, r.Points = stContradiction, 20
 		r.Reason = "Navegadores atuais negociam TLS 1.3 com este servidor."
 		r.Benign = "Proxy TLS antigo."
@@ -783,7 +783,7 @@ func (s *scorer) tlsALPN(haveJA4, quic bool) string {
 func (s *scorer) tlsGrease(hello map[string]string, exts []string) {
 	grease := strings.Contains("-"+hello["ciphers"]+"-", "-g-") || slices.Contains(exts, "g")
 	want := s.c.Engine != engFirefox
-	r := scoreResult{ID: "TLS-GREASE", Family: famTLS, Name: "GREASE", Value: yesNo(grease), Expected: yesNo(want), Weight: 20, State: stIdeal}
+	r := scoreResult{ID: "TLS-GREASE", Family: famTLS, Name: greaseName, Value: yesNo(grease), Expected: yesNo(want), Weight: 20, State: stIdeal}
 	if grease != want {
 		r.State, r.Points = stContradiction, 20
 		if want {
@@ -1109,7 +1109,7 @@ func (s *scorer) tcpRules(m *netMatch) {
 
 	mismatch := false
 	switch {
-	case t["proto"] == "tcp" || opts != "":
+	case t["proto"] == protoTCP || opts != "":
 		if opts == "" || opts == "2" {
 			s.add(&scoreResult{
 				ID: "TCP-RAW", Family: famTCP, Name: "Opções do SYN", Value: opts, Expected: "opções completas", Weight: 25,
@@ -1117,7 +1117,7 @@ func (s *scorer) tcpRules(m *netMatch) {
 			})
 		}
 		mismatch = s.tcpOS(win, opts, m)
-	case s.browser && t["proto"] != "udp":
+	case s.browser && t["proto"] != protoUDP:
 		s.unknown("TCP-OS", famTCP, "Sistema pela pilha TCP", 20, "Sem o SYN (opção tcp desligada ou HTTP/3).")
 	}
 

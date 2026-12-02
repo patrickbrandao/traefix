@@ -2,6 +2,8 @@ package fingerprint
 
 import (
 	"bufio"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"net/netip"
 	"os"
@@ -214,4 +216,181 @@ func goldenP0F(t *testing.T, file string) map[netip.AddrPort]string {
 	require.NoError(t, scanner.Err())
 
 	return out
+}
+
+// The SYN of macOS 15 as tls.peet.ws (options_raw) and tcpip.incolumitas.com (flags 194, ip_off 16384) reported it.
+// p0f gives the distance to the initial TTL and counts the padding after the EOL, which tls.peet.ws writes as
+// "48+?" and tcpip.incolumitas.com as a second EOL.
+func TestParseSYN_fields(t *testing.T) {
+	opts, err := hex.DecodeString("02040578010303060101080a7b86defc0000000004020000")
+	require.NoError(t, err)
+
+	tcp := tcpHeader(tcpFlagSYN|tcpFlagECE|tcpFlagCWR, 65535, opts...)
+	binary.BigEndian.PutUint32(tcp[4:8], 3628420317)
+	binary.BigEndian.PutUint16(tcp[16:18], 11445)
+	packet := ipv4Packet(48, tcp)
+	packet[4], packet[5] = 0, 0
+	binary.BigEndian.PutUint16(packet[10:12], 45496)
+
+	syn, err := ParseSYN(packet)
+	require.NoError(t, err)
+
+	assert.Equal(t, "4:48+16:0:1400:65535,6:mss,nop,ws,nop,nop,ts,sok,eol+1:df,ecn:0", syn.P0F)
+	assert.Equal(t, "65535_2-1-3-1-1-8-4-0-0_1400_6", syn.JA4T)
+	assert.Equal(t, uint16(0x4000), syn.FragWord)
+	assert.Equal(t, uint16(45496), syn.IPChecksum)
+	assert.Equal(t, uint16(194), syn.Flags)
+	assert.Equal(t, uint32(3628420317), syn.Seq)
+	assert.Zero(t, syn.Ack)
+	assert.Zero(t, syn.Urgent)
+	assert.Equal(t, uint16(11445), syn.Checksum)
+	assert.Equal(t, 44, syn.HeaderLen)
+	assert.Zero(t, syn.PayloadLen)
+	assert.Equal(t, uint32(0x7b86defc), syn.TSVal)
+	assert.Zero(t, syn.TSEcr)
+	assert.Equal(t, opts, syn.RawOptions)
+	assert.True(t, syn.ECN)
+
+	w := transportWriter{}
+	writeTCPTransport(&w, &connInfo{synView: syn})
+	assert.Equal(t, "proto=tcp,ipv=4,ttl=48,ttl_init=64,hops=16,dscp=0,ecn=0,df=1,ipid=0x0,ipopt=0,ip_frag=0x4000,"+
+		"ip_csum=0xb1b8,syn_len=64,syn_win=65535,syn_mss=1400,mtu_est=1440,syn_wscale=6,syn_sack=1,syn_ts=1,syn_ecn=1,"+
+		"syn_tfo=0,syn_opts=2-1-3-1-1-8-4-0-0,syn_flags=0xc2,syn_seq=3628420317,syn_ack=0,syn_urg=0,syn_csum=0x2cb5,"+
+		"syn_hdr_len=44,syn_payload=0,syn_tsval=2072436476,syn_tsecr=0,"+
+		"syn_opts_hex=02040578010303060101080a7b86defc0000000004020000", string(w.b))
+}
+
+func TestTransport_ipVersionWithoutSYN(t *testing.T) {
+	testCases := []struct {
+		desc     string
+		src      string
+		expected string
+	}{
+		{desc: "IPv4", src: "192.0.2.1:1234", expected: "proto=tcp,ipv=4"},
+		{desc: "IPv4 mapped", src: "[::ffff:192.0.2.1]:1234", expected: "proto=tcp,ipv=4"},
+		{desc: "IPv6", src: "[2001:db8::1]:1234", expected: "proto=tcp,ipv=6"},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			t.Parallel()
+
+			w := transportWriter{}
+			writeTCPTransport(&w, &connInfo{src: netip.MustParseAddrPort(test.src)})
+			assert.Equal(t, test.expected, string(w.b))
+		})
+	}
+}
+
+// ipv6Packet wraps a TCP header in an IPv6 header, with the given extension headers between them, each one given
+// by its type and its bytes after the next header byte.
+func ipv6Packet(hopLimit uint8, tcp []byte, exts ...[]byte) []byte {
+	var chain []byte
+	for i, ext := range exts {
+		next := byte(6)
+		if i+1 < len(exts) {
+			next = exts[i+1][0]
+		}
+		chain = append(chain, next)
+		chain = append(chain, ext[1:]...)
+	}
+
+	ip := make([]byte, 40, 40+len(chain)+len(tcp))
+	ip[0] = 0x60
+	payload := len(chain) + len(tcp)
+	ip[4], ip[5] = byte(payload>>8), byte(payload)
+	ip[6] = 6
+	if len(exts) > 0 {
+		ip[6] = exts[0][0]
+	}
+	ip[7] = hopLimit
+	ip[23], ip[39] = 1, 2
+	return append(append(ip, chain...), tcp...)
+}
+
+func TestParseSYN_ipv6Extensions(t *testing.T) {
+	tcp := tcpHeader(tcpFlagSYN, 64800, 2, 4, 5, 0xa0, 4, 2, 8, 10, 0, 0, 0, 1, 0, 0, 0, 0, 1, 3, 3, 7)
+
+	plain, err := ParseSYN(ipv6Packet(57, tcp))
+	require.NoError(t, err)
+	assert.Empty(t, plain.IPv6Extensions)
+	assert.NotEmpty(t, plain.P0F)
+
+	// A hop-by-hop header of 8 bytes with a PadN option, then a destination options header of 16 bytes.
+	hopByHop := []byte{ipv6HopByHop, 0, 1, 4, 0, 0, 0, 0}
+	destOpts := append([]byte{ipv6DestOptions, 1, 1, 12}, make([]byte, 12)...)
+	syn, err := ParseSYN(ipv6Packet(57, tcp, hopByHop, destOpts))
+	require.NoError(t, err)
+
+	assert.Equal(t, []uint8{ipv6HopByHop, ipv6DestOptions}, syn.IPv6Extensions)
+	assert.Len(t, syn.IPv6ExtensionsRaw, 24)
+	assert.Equal(t, plain.JA4T, syn.JA4T)
+	assert.Equal(t, plain.Length+24, syn.Length)
+	assert.Equal(t, 57, syn.TTL)
+	// p0f does not read a packet with extension headers.
+	assert.Empty(t, syn.P0F)
+
+	w := transportWriter{}
+	writeTCPTransport(&w, &connInfo{synView: syn})
+	assert.Contains(t, string(w.b), ",flow_label=0x0,ip6_ext=0-60,ip6_ext_hex=3c00010400000000060101"+
+		"0c000000000000000000000000,syn_len=104,")
+
+	w = transportWriter{}
+	writeTCPTransport(&w, &connInfo{synView: plain})
+	assert.Contains(t, string(w.b), ",flow_label=0x0,ip6_ext=none,syn_len=80,")
+}
+
+func TestParseSYN_ipv6ExtensionsMalformed(t *testing.T) {
+	tcp := tcpHeader(tcpFlagSYN, 64800)
+
+	testCases := []struct {
+		desc string
+		exts [][]byte
+	}{
+		{desc: "not the first fragment", exts: [][]byte{{ipv6Fragment, 0, 0, 8, 0, 0, 0, 1}}},
+		{desc: "longer than the packet", exts: [][]byte{{ipv6HopByHop, 9, 0, 0, 0, 0, 0, 0}}},
+		{desc: "unknown header", exts: [][]byte{{200, 0, 0, 0, 0, 0, 0, 0}}},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ParseSYN(ipv6Packet(64, tcp, test.exts...))
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestParseSYN_ipv4Options(t *testing.T) {
+	tcp := tcpHeader(tcpFlagSYN, 8192)
+	packet := ipv4Packet(64, tcp)
+	// A router alert option (RFC 2113) makes the header 24 bytes long.
+	withOpts := append(append(append([]byte{}, packet[:20]...), 0x94, 4, 0, 0), tcp...)
+	withOpts[0] = 0x46
+	withOpts[3] = byte(len(withOpts))
+
+	syn, err := ParseSYN(withOpts)
+	require.NoError(t, err)
+	assert.Equal(t, 4, syn.IPOptionsLen)
+	assert.Equal(t, []byte{0x94, 4, 0, 0}, syn.IPOptions)
+
+	w := transportWriter{}
+	writeTCPTransport(&w, &connInfo{synView: syn})
+	assert.Contains(t, string(w.b), ",ipopt=4,ip_frag=0x4000,ip_csum=0x0,ip_opts_hex=94040000,")
+}
+
+func FuzzParseSYN(f *testing.F) {
+	tcp := tcpHeader(tcpFlagSYN, 64800, 2, 4, 5, 0xa0)
+	f.Add(ipv4Packet(64, tcp))
+	f.Add(ipv6Packet(64, tcp))
+	f.Add(ipv6Packet(64, tcp, []byte{ipv6HopByHop, 0, 1, 4, 0, 0, 0, 0}))
+	f.Add(ipv6Packet(64, tcp, []byte{ipv6AH, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0}))
+
+	f.Fuzz(func(t *testing.T, packet []byte) {
+		if syn, err := ParseSYN(packet); err == nil {
+			w := transportWriter{}
+			writeTCPTransport(&w, &connInfo{synView: syn})
+		}
+	})
 }

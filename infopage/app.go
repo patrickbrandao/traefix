@@ -85,6 +85,9 @@ type Data struct {
 	Prefix     string            `json:"prefix,omitempty"`
 	Time       string            `json:"time,omitempty"`
 	Score      *Score            `json:"score,omitempty"`
+	Derived    pairs             `json:"derived,omitempty"`
+	Analysis   []finding         `json:"analysis,omitempty"`
+	Manifest   pairs             `json:"manifest,omitempty"`
 }
 
 func main() {
@@ -335,7 +338,13 @@ func newData(r *http.Request, nav bool) Data {
 		}
 	}
 
+	sc := computeScore(r.Context(), r, prefix, nav, lists)
+	derived, findings := derive(r, prefix, &sc.Client)
+
 	return Data{
+		Derived:    derived,
+		Analysis:   findings,
+		Manifest:   buildManifest(r, prefix),
 		Hostname:   hostname,
 		IP:         getIPs(),
 		Headers:    r.Header,
@@ -348,7 +357,7 @@ func newData(r *http.Request, nav bool) Data {
 		Proto:      r.Proto,
 		Prefix:     prefix,
 		Time:       time.Now().UTC().Format(time.RFC3339Nano),
-		Score:      computeScore(r.Context(), r, prefix, nav, lists),
+		Score:      sc,
 	}
 }
 

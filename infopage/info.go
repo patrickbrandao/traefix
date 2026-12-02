@@ -59,6 +59,8 @@ func infoParams(r *http.Request) []infoParam {
 	infoHeaders(b, r)
 	infoTraefix(b, r)
 	infoClient(b, sc)
+	infoDerived(b, r, sc)
+	infoManifest(b, r)
 	infoScore(b, sc)
 	infoRules(b, sc)
 	infoSession(b, r)
@@ -191,6 +193,46 @@ func infoClient(b *infoBuilder, sc *Score) {
 	b.add("known_tls", c.Known)
 }
 
+// infoDerived lists what infopage computes from the Traefix headers, and the TCP/IP evaluation of the page.
+func infoDerived(b *infoBuilder, r *http.Request, sc *Score) {
+	derived, findings := derive(r, prefix, &sc.Client)
+	if len(derived) > 0 {
+		b.section = "derived"
+		for _, d := range derived {
+			b.add(d.Key, d.Value)
+		}
+	}
+	if len(findings) > 0 {
+		b.section = "analysis"
+		for _, f := range findings {
+			b.add(f.ID+".state", f.State)
+			b.add(f.ID+".name", f.Name)
+			b.add(f.ID+".value", f.Value)
+			b.add(f.ID+".text", f.Text)
+		}
+	}
+}
+
+// infoManifest lists every attribute of the layers of the connection with its state, the same lines for every
+// request, so that two clients are compared with a diff.
+func infoManifest(b *infoBuilder, r *http.Request) {
+	b.section = "manifest"
+	for _, line := range buildManifest(r, prefix) {
+		b.add(line.Key, line.Value)
+	}
+}
+
+// infoSections keeps the sections named in the section query parameter, separated by commas, and all of them
+// without it: /info.md?section=manifest answers only what two clients are compared by.
+func infoSections(r *http.Request, params []infoParam) []infoParam {
+	want := r.URL.Query().Get("section")
+	if want == "" {
+		return params
+	}
+	names := strings.Split(want, ",")
+	return slices.DeleteFunc(params, func(p infoParam) bool { return !slices.Contains(names, p.Section) })
+}
+
 func infoScore(b *infoBuilder, sc *Score) {
 	b.section = "score"
 	p := sc.Passive
@@ -281,7 +323,7 @@ func addValues(b *infoBuilder, key string, values []string) {
 }
 
 func infoMarkdownHandler(w http.ResponseWriter, r *http.Request) {
-	params := infoParams(r)
+	params := infoSections(r, infoParams(r))
 
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -298,7 +340,7 @@ func infoMarkdownHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func infoJSONHandler(w http.ResponseWriter, r *http.Request) {
-	params := infoParams(r)
+	params := infoSections(r, infoParams(r))
 
 	out := struct {
 		Version  string            `json:"version"`

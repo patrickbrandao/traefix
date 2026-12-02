@@ -3,6 +3,8 @@ package fingerprint
 import (
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"slices"
 	"strconv"
 	"strings"
@@ -167,31 +169,71 @@ func tlsDetail(state tls.ConnectionState, hello *ClientHello, helloLen int, quic
 	return string(w.b)
 }
 
-// tlsHelloDetail formats the lists of the ClientHello, in the client order.
-func tlsHelloDetail(h *ClientHello) string {
-	w := transportWriter{b: make([]byte, 0, 768)}
+// clientHelloRecords counts the TLS records the ClientHello is spread over, 0 when raw does not hold all of it.
+func clientHelloRecords(raw []byte) int {
+	_, n, err := clientHelloMessage(raw)
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for off := 0; off+tlsRecordHeaderLen <= n; count++ {
+		off += tlsRecordHeaderLen + (int(raw[off+3])<<8 | int(raw[off+4]))
+	}
+	return count
+}
+
+func dashInts[T uint8 | int](values []T) string {
+	items := make([]string, len(values))
+	for i, v := range values {
+		items[i] = strconv.Itoa(int(v))
+	}
+	return strings.Join(items, "-")
+}
+
+// tlsHelloDetail formats the lists of the ClientHello, in the client order. record is the start of the first TLS
+// record, whose version is not the one of the ClientHello, and is empty over QUIC. The random values of the
+// connection come last, as a long list is cut from its end.
+func tlsHelloDetail(h *ClientHello, record []byte) string {
+	w := transportWriter{b: make([]byte, 0, 1024)}
+	if len(record) >= 3 && record[0] == tlsRecordTypeHandshake {
+		w.str("record_ver", hex4List([]uint16{uint16(record[1])<<8 | uint16(record[2])}))
+		if n := clientHelloRecords(record); n > 0 {
+			w.int("records", int64(n))
+		}
+	}
 	w.str("legacy_ver", hex4List([]uint16{h.LegacyVersion}))
+	w.int("session_id_len", int64(len(h.SessionID)))
+	w.str("comp", dashInts(h.CompressionMethods))
 	w.str("ciphers", hexDashList(h.CipherSuites))
 	w.str("exts", hexDashList(h.Extensions))
+	w.str("ext_lens", dashInts(h.ExtensionLens))
 	w.str("groups", hexDashList(h.SupportedGroups))
 	w.str("key_shares", hexDashList(h.KeyShareGroups))
+	w.str("key_share_lens", dashInts(h.KeyShareLens))
 	w.str("sigalgs", hexDashList(h.SignatureAlgorithms))
+	w.str("sigalgs_cert", hexDashList(h.SignatureAlgorithmsCert))
+	w.str("deleg_creds", hexDashList(h.DelegatedCredentials))
 	w.str("versions", hexDashList(h.SupportedVersions))
-	if len(h.PointFormats) > 0 {
-		formats := make([]string, len(h.PointFormats))
-		for i, f := range h.PointFormats {
-			formats[i] = strconv.Itoa(int(f))
-		}
-		w.str("point_formats", strings.Join(formats, "-"))
-	}
-	if len(h.PSKModes) > 0 {
-		modes := make([]string, len(h.PSKModes))
-		for i, m := range h.PSKModes {
-			modes[i] = strconv.Itoa(int(m))
-		}
-		w.str("psk_modes", strings.Join(modes, "-"))
-	}
+	w.str("point_formats", dashInts(h.PointFormats))
+	w.str("psk_modes", dashInts(h.PSKModes))
 	w.str("cert_compress", hexDashList(h.CertCompression))
+	if h.StatusRequestType >= 0 {
+		w.int("status_req", int64(h.StatusRequestType))
+	}
+	if h.SessionTicketLen >= 0 {
+		w.int("ticket_len", int64(h.SessionTicketLen))
+	}
+	if h.PaddingLen >= 0 {
+		w.int("padding", int64(h.PaddingLen))
+	}
+	if h.MaxFragmentLength >= 0 {
+		w.int("max_frag", int64(h.MaxFragmentLength))
+	}
+	if h.HeartbeatMode >= 0 {
+		w.int("heartbeat", int64(h.HeartbeatMode))
+	}
+	w.str("psk_ids", dashInts(h.PSKIdentityLens))
+	w.str("psk_binders", dashInts(h.PSKBinderLens))
 	if h.RecordSizeLimit >= 0 {
 		w.int("record_limit", int64(h.RecordSizeLimit))
 	}
@@ -210,6 +252,19 @@ func tlsHelloDetail(h *ClientHello) string {
 		w.str("alps", strings.Join(protos, "-"))
 	}
 	w.bool("ech_ext", h.ECH)
+	switch {
+	case h.ECHOuter != nil:
+		o := h.ECHOuter
+		w.str("ech", "outer-"+hex4List([]uint16{o.KDF})+"-"+hex4List([]uint16{o.AEAD})+"-"+
+			strconv.Itoa(int(o.ConfigID))+"-"+strconv.Itoa(o.EncLen)+"-"+strconv.Itoa(o.PayloadLen))
+	case h.ECHInner:
+		w.str("ech", "inner")
+	}
+	if h.TrailingLen > 0 {
+		w.int("trailing", int64(h.TrailingLen))
+	}
+	w.str("random", hex.EncodeToString(h.Random))
+	w.str("session_id", hex.EncodeToString(h.SessionID))
 	return boundedPairs(string(w.b))
 }
 
@@ -230,7 +285,45 @@ func h2Detail(akamai string, prefix []byte) string {
 		w.str("first_headers_flags", "0x"+strconv.FormatUint(uint64(flags), 16))
 	}
 	w.str("pseudo", strings.ReplaceAll(parts[3], ",", "-"))
+	frames, stream := h2Frames(prefix)
+	w.str("frames", frames)
+	if stream > 0 {
+		w.int("first_stream", int64(stream))
+	}
 	return boundedPairs(string(w.b))
+}
+
+// The HTTP/2 frame types of RFC 9113 section 6, and of RFC 7838 and RFC 9218.
+var h2FrameNames = []string{
+	"data", "headers", "priority", "rst_stream", "settings", "push_promise", "ping", "goaway", "window_update",
+	"continuation", "altsvc", "", "origin", "", "", "", "priority_update",
+}
+
+// maxH2Frames bounds the list of frames: a client sends a handful of them before its first request.
+const maxH2Frames = 32
+
+// h2Frames lists the frames the client sent after the preface up to its first HEADERS frame, as name:length in the
+// order sent, and returns the stream of that HEADERS frame. The Akamai fingerprint tells neither the order of the
+// frames nor their lengths.
+func h2Frames(prefix []byte) (string, uint32) {
+	var items []string
+	for b := prefix; len(b) >= h2FrameHeaderLength && len(items) < maxH2Frames; {
+		length := int(b[0])<<16 | int(b[1])<<8 | int(b[2])
+		typ := b[3]
+		name := "0x" + strconv.FormatUint(uint64(typ), 16)
+		if int(typ) < len(h2FrameNames) && h2FrameNames[typ] != "" {
+			name = h2FrameNames[typ]
+		}
+		items = append(items, name+":"+strconv.Itoa(length))
+		if typ == h2FrameHeaders {
+			return strings.Join(items, "-"), binary.BigEndian.Uint32(b[5:9]) & 0x7fffffff
+		}
+		if len(b)-h2FrameHeaderLength < length {
+			break
+		}
+		b = b[h2FrameHeaderLength+length:]
+	}
+	return strings.Join(items, "-"), 0
 }
 
 // The QUIC transport parameters of RFC 9000 section 18.2 and of the common extensions, by identifier.
@@ -306,7 +399,11 @@ func (e *EntryPoint) newConnDetail(info *connInfo, state tls.ConnectionState, he
 		d.tls = tlsDetail(state, hello, len(raw), info.quic != nil)
 		d.ja3String, d.ja3nString, d.ja4r, d.ja4o = t.JA3String, t.JA3NString, t.JA4R, t.JA4O
 		if hello != nil {
-			d.tlsHello = tlsHelloDetail(hello)
+			var record []byte
+			if info.quic == nil {
+				record = raw
+			}
+			d.tlsHello = tlsHelloDetail(hello, record)
 		}
 		if info.quic != nil && len(raw) > 0 {
 			d.tp = quicTransportParametersDetail(raw)

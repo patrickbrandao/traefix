@@ -27,7 +27,7 @@ As bibliotecas que o fingerprint usa são forks com o prefixo `traefix-`, ligado
 
 | Módulo | Fork | Agente | Mudança local |
 |---|---|---|---|
-| `github.com/quic-go/quic-go` | `patrickbrandao/traefix-quic-go` | `.claude/agents/traefix-quic-go.md` | Ordem dos SETTINGS do HTTP/3 no qlog; TTL e TOS do primeiro pacote (`ConnectionState.FirstPacket`) |
+| `github.com/quic-go/quic-go` | `patrickbrandao/traefix-quic-go` | `.claude/agents/traefix-quic-go.md` | Ordem dos SETTINGS do HTTP/3 no qlog; do primeiro pacote (`ConnectionState.FirstPacket`), TTL e TOS e, quando o kernel entrega, flow label e cabeçalhos de extensão IPv6 e opções IPv4 |
 | `github.com/quic-go/qpack` | `patrickbrandao/traefix-qpack` | `.claude/agents/traefix-qpack.md` | Nenhuma |
 | `golang.org/x/net` | `patrickbrandao/traefix-net` | `.claude/agents/traefix-net.md` | Nenhuma |
 
@@ -330,7 +330,13 @@ https://infopage.traefix.tmsoft.com.br) mostra ao visitante as informações do 
 do Traefix, nas abas "Resumo" e "Técnico", com uma pontuação de automação explicável (`infopage/SCORE.md`:
 coerência UA × TLS × HTTP/2 × TCP, clientes medidos, listas de robôs, nuvens e iCloud Private Relay).
 Especificação: `infopage/SPEC.md`. Para testes automatizados, `/info.md` (um `- chave: valor` por linha) e
-`/info.json` (os mesmos parâmetros num objeto plano) trazem tudo o que o infopage sabe da requisição.
+`/info.json` (os mesmos parâmetros num objeto plano) trazem tudo o que o infopage sabe da requisição, com as
+seções `derived` (nomes, somas e leituras calculados dos cabeçalhos), `analysis` (avaliação TCP/IP) e `manifest`
+(todo atributo possível de IP, TCP, UDP, QUIC, TLS, HTTP/2 e HTTP/3 com o estado `present`, `absent`,
+`not_collected` ou `not_applicable`, as mesmas linhas em toda requisição: `diff` de dois
+`/info.md?section=manifest` compara dois clientes; inventário e limites em `infopage/MANIFEST.md`).
+`infopage/ANALYZERS.md` traz a equivalência, parâmetro por parâmetro, com tcp4.ispfocus.net.br,
+tcpip.incolumitas.com e tls.peet.ws, e os erros dessas páginas que o Traefix não repete.
 
 **Todo recurso novo do Traefix transmitido em cabeçalhos deve ser propagado para o infopage** (regra de
 propagação em `infopage/SPEC.md`).

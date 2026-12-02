@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,6 +43,20 @@ func TestAppendJSON_matchesEncodingJSON(t *testing.T) {
 			Type: recordConnection, ConnID: "id", Time: now, EntryPoint: "ep", Proto: "h3",
 			TLS:   &tlsRecord{JA4: "q13d", QUICTransportParameters: []uint64{4, 5, 0x0f, 0x1a2a3a4a}},
 			HTTP3: &http3Record{Settings: "1:0;6:16384"},
+		},
+		&connectionRecord{Type: recordConnection, ConnID: "id", Time: now, EntryPoint: "ep", Proto: "h3", UDP: &udpRecord{}},
+		&connectionRecord{
+			Type: recordConnection, ConnID: "id", Time: now, EntryPoint: "ep", Proto: "h3",
+			UDP: newUDPRecord(quic.IPHeaderInfo{
+				HasTTL: true, TTL: 57, HasTOS: true, TOS: 10<<2 | 2, HasFlowLabel: true, FlowLabel: 0xabcde,
+				HasExtensionHeaders: true, ExtensionHeaders: []quic.IPv6ExtensionHeader{
+					{Type: 0, Data: []byte{60, 0, 1, 4, 0, 0, 0, 0}}, {Type: 60, Data: []byte{17, 0, 1, 4, 0, 0, 0, 0}},
+				},
+			}),
+		},
+		&connectionRecord{
+			Type: recordConnection, ConnID: "id", Time: now, EntryPoint: "ep", Proto: "h3",
+			UDP: newUDPRecord(quic.IPHeaderInfo{HasOptions: true, Options: []byte{0x94, 4, 0, 0}}),
 		},
 		&connectionRecord{
 			Type: recordConnection, ConnID: "id", Time: now, EntryPoint: "ep",

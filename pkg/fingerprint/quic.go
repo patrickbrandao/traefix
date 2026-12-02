@@ -49,6 +49,15 @@ type quicInitialInfo struct {
 	size             int
 	dcidLen, scidLen int
 	packets          int
+	// tokenLen is the length of the token of the first Initial packet.
+	tokenLen int
+	// decrypted tells whether the first Initial packet was decrypted, which gives the fields below: the reserved
+	// bits, the length and the value of its packet number, and the kinds of its frames in order.
+	decrypted bool
+	reserved  uint8
+	pnLen     int
+	pn        uint64
+	frames    []string
 	// firstAt is the arrival of the first Initial datagram, read by the Traefix.
 	firstAt time.Time
 }
@@ -215,10 +224,16 @@ func (e *EntryPoint) observeInitial(key string, datagram []byte) {
 			h.initial.size = len(datagram)
 			h.initial.firstAt = time.Now()
 			h.initial.dcidLen, h.initial.scidLen = len(pkt.dcid), pkt.scidLen
+			h.initial.tokenLen = pkt.tokenLen
 		}
 	}
 
-	_, frames, err := DecryptQUICInitials(datagram)
+	_, frames, first, err := decryptQUICInitials(datagram)
+	if first != nil && !h.initial.decrypted {
+		h.initial.decrypted = true
+		h.initial.reserved, h.initial.pnLen, h.initial.pn = first.reserved, first.pnLen, first.pn
+		h.initial.frames = first.frames
+	}
 	if err != nil || len(frames) == 0 {
 		return
 	}
