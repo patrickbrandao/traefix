@@ -446,35 +446,7 @@ func (fa *forwardAuth) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// Only the operator-listed authResponseHeaders are stripped and replaced with
-	// the auth server's verified values. Any other header the client sends is
-	// forwarded to the backend unchanged, mirroring ingress-nginx's
-	// auth-response-headers semantics. By design, Traefik asserts no identity the
-	// operator did not opt into: trusting unlisted client headers downstream is a
-	// backend misconfiguration, not a spoofing flaw here.
-	// Note: the header names aliasing the authResponseHeaders (e.g. X_Auth_User or X.Auth.User) are not handled here,
-	// as the aliasHeadersStrategy entry point option is expected to be enabled to prevent header spoofing.
-	for _, headerName := range fa.authResponseHeaders {
-		headerKey := http.CanonicalHeaderKey(headerName)
-		req.Header.Del(headerKey)
-		if len(forwardResponse.Header[headerKey]) > 0 {
-			req.Header[headerKey] = append([]string(nil), forwardResponse.Header[headerKey]...)
-		}
-	}
-
-	if fa.authResponseHeadersRegex != nil {
-		for headerKey := range req.Header {
-			if fa.authResponseHeadersRegex.MatchString(headerKey) {
-				req.Header.Del(headerKey)
-			}
-		}
-
-		for headerKey, headerValues := range forwardResponse.Header {
-			if fa.authResponseHeadersRegex.MatchString(headerKey) {
-				req.Header[headerKey] = append([]string(nil), headerValues...)
-			}
-		}
-	}
+	fa.applyAuthResponseHeaders(req, forwardResponse)
 
 	tracer.CaptureResponse(forwardSpan, forwardResponse.Header, forwardResponse.StatusCode, trace.SpanKindClient)
 
@@ -581,6 +553,41 @@ func (fa *forwardAuth) readResponseBodyBytes(res *http.Response) ([]byte, error)
 		return body[:n], nil
 	}
 	return nil, errResponseBodyTooLarge
+}
+
+func (fa *forwardAuth) applyAuthResponseHeaders(req *http.Request, forwardResponse *http.Response) {
+	// Only the operator-listed authResponseHeaders are stripped and replaced with
+	// the auth server's verified values. Any other header the client sends is
+	// forwarded to the backend unchanged, mirroring ingress-nginx's
+	// auth-response-headers semantics. By design, Traefik asserts no identity the
+	// operator did not opt into: trusting unlisted client headers downstream is a
+	// backend misconfiguration, not a spoofing flaw here.
+	// Note: the header names aliasing the authResponseHeaders (e.g. X_Auth_User or X.Auth.User) are not handled here,
+	// as the aliasHeadersStrategy entry point option is expected to be enabled to prevent header spoofing.
+	if fa.failOpen != nil && fa.failOpen.headerName != "" {
+		req.Header.Del(fa.failOpen.headerName)
+	}
+	for _, headerName := range fa.authResponseHeaders {
+		headerKey := http.CanonicalHeaderKey(headerName)
+		req.Header.Del(headerKey)
+		if len(forwardResponse.Header[headerKey]) > 0 {
+			req.Header[headerKey] = append([]string(nil), forwardResponse.Header[headerKey]...)
+		}
+	}
+
+	if fa.authResponseHeadersRegex != nil {
+		for headerKey := range req.Header {
+			if fa.authResponseHeadersRegex.MatchString(headerKey) {
+				req.Header.Del(headerKey)
+			}
+		}
+
+		for headerKey, headerValues := range forwardResponse.Header {
+			if fa.authResponseHeadersRegex.MatchString(headerKey) {
+				req.Header[headerKey] = append([]string(nil), headerValues...)
+			}
+		}
+	}
 }
 
 // doForward issues the authentication request, either to the configured address

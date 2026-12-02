@@ -411,3 +411,29 @@ func TestForwardAuth_requestHeadersAuthorizationWarning(t *testing.T) {
 		})
 	}
 }
+
+func TestForwardAuthFailOpen_stripsFailOpenHeaderOnSuccess(t *testing.T) {
+	authSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		rw.Header().Set("X-User", "alice")
+		rw.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(authSrv.Close)
+
+	cfg := dynamic.ForwardAuth{
+		Address:             authSrv.URL,
+		AuthResponseHeaders: []string{"X-User"},
+		FailOpen: &dynamic.ForwardAuthFailOpen{
+			Header: &dynamic.ForwardAuthFailOpenHeader{Name: "X-Auth-FailOpen", Value: "true"},
+		},
+	}
+
+	h, err := NewForward(t.Context(), backendEcho(), cfg, nil, "auth")
+	require.NoError(t, err)
+
+	resp, seen := serve(t, h, func(req *http.Request) {
+		req.Header.Set("X-Auth-FailOpen", "spoofed")
+	})
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Empty(t, seen.Get("X-Auth-FailOpen"))
+	assert.Equal(t, "alice", seen.Get("X-User"))
+}
