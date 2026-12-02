@@ -480,3 +480,38 @@ func Test_resolverDigest(t *testing.T) {
 	assert.Equal(t, resolverDigest(conf), resolverDigest(same))
 	assert.NotEqual(t, resolverDigest(conf), resolverDigest(other))
 }
+
+func TestResolveDefaultCertificate_usesDefaultTLSStore(t *testing.T) {
+	server := miniredis.RunT(t)
+
+	follower := newTestInstance(t, server, "follower", 0, true)
+	leader := newTestInstance(t, server, "leader", 100, true)
+
+	// Follower cannot obtain certificates itself; it records a want for the leader to fulfill.
+	cert, err := follower.provider.resolveDefaultCertificate(t.Context(), []string{"default.example.com"})
+	require.NoError(t, err)
+	assert.Nil(t, cert)
+
+	leader.coord.poll(t.Context())
+	require.Eventually(t, func() bool { return leader.requests() == 1 }, 5*time.Second, 10*time.Millisecond)
+
+	var certs []*CertAndStore
+	require.Eventually(t, func() bool {
+		var getErr error
+		certs, getErr = leader.store.GetCertificates("le")
+		return getErr == nil && len(certs) == 1
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, "default", certs[0].Store)
+
+	// Defense in depth: buildMessage normalizes an empty Store from legacy records to "default".
+	leader.provider.certificatesMu.Lock()
+	leader.provider.certificates = []*CertAndStore{{
+		Certificate: certs[0].Certificate,
+		Store:       "",
+	}}
+	leader.provider.certificatesMu.Unlock()
+
+	msg := leader.provider.buildMessage()
+	require.Len(t, msg.Configuration.TLS.Certificates, 1)
+	assert.Equal(t, []string{"default"}, msg.Configuration.TLS.Certificates[0].Stores)
+}

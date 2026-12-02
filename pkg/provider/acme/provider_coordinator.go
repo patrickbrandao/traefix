@@ -12,6 +12,7 @@ import (
 	"github.com/go-acme/lego/v5/certificate"
 	"github.com/rs/zerolog/log"
 	"github.com/traefik/traefik/v3/pkg/cluster"
+	traefiktls "github.com/traefik/traefik/v3/pkg/tls"
 	"github.com/traefik/traefik/v3/pkg/types"
 )
 
@@ -76,7 +77,7 @@ func (p *Provider) resolveDefaultCertificate(ctx context.Context, domains []stri
 	id := certID(domains)
 
 	// The caller checked that no certificate has exactly these domains, which is what the default certificate needs.
-	lock, err := p.electFor(ctx, coord, id, domains, "", func() bool { return p.certExists(domains) })
+	lock, err := p.electFor(ctx, coord, id, domains, traefiktls.DefaultTLSStoreName, func() bool { return p.certExists(domains) })
 	if lock == nil {
 		return nil, err
 	}

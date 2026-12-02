@@ -929,10 +929,14 @@ func (p *Provider) buildMessage() dynamic.Message {
 	}
 
 	for _, cert := range p.certificates {
+		store := cert.Store
+		if store == "" {
+			store = traefiktls.DefaultTLSStoreName
+		}
 		certConf := &traefiktls.CertAndStores{
 			CertFile: types.FileOrContent(cert.Certificate.Certificate),
 			KeyFile:  types.FileOrContent(cert.Key),
-			Stores:   []string{cert.Store},
+			Stores:   []string{store},
 		}
 		conf.Configuration.TLS.Certificates = append(conf.Configuration.TLS.Certificates, certConf)
 	}
