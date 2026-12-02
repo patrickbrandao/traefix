@@ -42,7 +42,8 @@ recursos novos só entram em ação quando ligados.
 | **Satélite atrás de NAT** | Publicar um servidor de casa ou atrás de CGNAT sem abrir porta | [11](#11--satélite-atrás-de-nat) |
 | **Cache HTTP (`httpCache`)** | Respostas repetidas saem da RAM; pedidos simultâneos viram um só ao backend | [12](#12--cache-http) |
 | **Infopage** | Uma página que mostra tudo o que o Traefix mediu do visitante | [13](#13--infopage-veja-o-que-o-traefix-enxerga) |
-| **Métricas novas** | `traefik_fingerprint_*`, `traefik_waf_*`, `traefik_mesh_*`, `traefik_cache_*` e outras | [14](#14--métricas) |
+| **Matriz de testes de protocolo** | Registros de DNS para testar IPv4, IPv6, HTTP/1.1, HTTP/2 e HTTP/3 um a um | [14](#14--testando-ipv4-ipv6-tcp-e-udp-os-registros-de-dns) |
+| **Métricas novas** | `traefik_fingerprint_*`, `traefik_waf_*`, `traefik_mesh_*`, `traefik_cache_*` e outras | [15](#15--métricas) |
 
 ## Início rápido
 
@@ -95,10 +96,11 @@ Capítulos:
 11. [Satélite atrás de NAT](#11--satélite-atrás-de-nat)
 12. [Cache HTTP](#12--cache-http)
 13. [Infopage: veja o que o Traefix enxerga](#13--infopage-veja-o-que-o-traefix-enxerga)
-14. [Métricas](#14--métricas)
-15. [Versões, imagens e manutenção do fork](#15--versões-imagens-e-manutenção-do-fork)
-16. [Compilando a partir do código](#16--compilando-a-partir-do-código)
-17. [Licença e créditos](#17--licença-e-créditos)
+14. [Testando IPv4, IPv6, TCP e UDP: os registros de DNS](#14--testando-ipv4-ipv6-tcp-e-udp-os-registros-de-dns)
+15. [Métricas](#15--métricas)
+16. [Versões, imagens e manutenção do fork](#16--versões-imagens-e-manutenção-do-fork)
+17. [Compilando a partir do código](#17--compilando-a-partir-do-código)
+18. [Licença e créditos](#18--licença-e-créditos)
 
 ## 1 – O que é um proxy reverso e onde o Traefix entra
 
@@ -1237,7 +1239,307 @@ formato tem versão (`infopage.version: infopage.info/v1`), que muda quando uma 
 Documentação: [infopage/README.md](infopage/README.md), [infopage/SPEC.md](infopage/SPEC.md) e a
 pontuação em [infopage/SCORE.md](infopage/SCORE.md).
 
-## 14 – Métricas
+## 14 – Testando IPv4, IPv6, TCP e UDP: os registros de DNS
+
+Um site moderno é servido por **três versões do HTTP** (HTTP/1.1 e HTTP/2 sobre TCP, HTTP/3 sobre UDP
+com QUIC) e por **duas famílias de IP** (IPv4 e IPv6). O navegador escolhe sozinho a combinação, e quase
+sempre escolhe a melhor que encontrar. Isso é ótimo para o visitante e péssimo para quem quer testar: o
+teste "funcionou", mas ninguém sabe por qual caminho.
+
+A solução é ter **um nome para cada combinação**. Cada nome fixa a família de IP pelo registro `A`
+(IPv4), `AAAA` (IPv6) ou os dois, e fixa o protocolo pelo registro `HTTPS` (RFC 9460), que avisa ao
+cliente, antes da primeira conexão, quais protocolos o servidor fala. Do lado do Traefix, uma opção de
+TLS e um middleware garantem que o servidor só aceite o protocolo combinado para aquele nome.
+
+Pense em **portas de um mesmo prédio**: a entrada da frente aceita todo mundo, mas para testar cada
+uma você precisa trancar as outras. O DNS é a placa que diz qual porta usar; a opção de TLS é a tranca.
+
+### Como o cliente descobre o HTTP/3
+
+Sem registro `HTTPS`, o cliente conecta por TCP (HTTP/2 ou HTTP/1.1), recebe o cabeçalho
+`Alt-Svc: h3=":443"` e só **na conexão seguinte** tenta o HTTP/3. Com registro `HTTPS` e `alpn="h3"`,
+ele já sabe de antemão e pode abrir o QUIC na primeira tentativa.
+
+```mermaid
+flowchart LR
+    C["Cliente"] -->|"1. consulta A, AAAA e HTTPS"| DNS["DNS"]
+    DNS -->|"sem HTTPS"| TCP["TCP 443<br/>HTTP/2 ou HTTP/1.1"]
+    TCP -->|"resposta com Alt-Svc"| UDP["UDP 443<br/>HTTP/3 na proxima vez"]
+    DNS -->|"HTTPS alpn=h3"| UDP2["UDP 443<br/>HTTP/3 ja na primeira"]
+```
+
+_legenda: os dois caminhos até o HTTP/3; o registro `HTTPS` dispensa a primeira ida pelo TCP._
+
+Dois detalhes do registro `HTTPS` que pegam muita gente:
+
+- **`alpn="h3"` sozinho não basta para forçar UDP**: a RFC 9460 acrescenta `http/1.1` à lista por conta
+  própria. Para dizer "só HTTP/3", acrescente `no-default-alpn`;
+- **O DNS não obriga nada**: ele só informa. Quem garante que o TCP não responde é o servidor (opção
+  de TLS abaixo); sem isso, um navegador que falhe no QUIC volta para o TCP sem avisar.
+
+### A matriz de testes
+
+Os exemplos usam a zona `tmsoft.com.br`, o servidor `170.254.137.76` e `2804:3300:b1ff:ffff::76`, e os
+nomes `whoNN.traefix`. Troque pelos seus.
+
+| Grupo | Protocolo | Só IPv4 | Só IPv6 | IPv4 e IPv6 |
+|:------|:----------|:-------:|:-------:|:-----------:|
+| A | Automático: TCP, HTTP/3 pelo `Alt-Svc` | who01 | who02 | who03 |
+| B | Automático: HTTP/3 anunciado no DNS | who05 | who06 | who04 |
+| C | **Só HTTP/3** (UDP) | who07 | who08 | who09 |
+| D | **Só HTTP/2** (TCP) | who10 | who11 | who12 |
+| E | **Só HTTP/1.1** (TCP) | who13 | who14 | who15 |
+| F | Variações do registro `HTTPS` | | | who16 a who20 |
+
+Os grupos A e B mostram o que um visitante comum vive; os grupos C, D e E isolam cada protocolo; o grupo
+F testa como cada cliente lida com registros `HTTPS` incompletos ou diferentes.
+
+### Os registros de DNS
+
+Para criar todos os nomes, acrescente ao arquivo da zona `tmsoft.com.br` (formato BIND):
+
+```dns
+; Grupo A - sem registro HTTPS: TCP primeiro, HTTP/3 so pelo Alt-Svc
+who01.traefix   IN A      170.254.137.76
+who02.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+who03.traefix   IN A      170.254.137.76
+who03.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+
+; Grupo B - HTTPS com h3 e h2: o cliente escolhe, ja sabendo do HTTP/3
+who04.traefix   IN HTTPS  1 . alpn="h3,h2" ipv4hint=170.254.137.76 ipv6hint=2804:3300:b1ff:ffff::76
+who04.traefix   IN A      170.254.137.76
+who04.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+who05.traefix   IN HTTPS  1 . alpn="h3,h2" ipv4hint=170.254.137.76
+who05.traefix   IN A      170.254.137.76
+who06.traefix   IN HTTPS  1 . alpn="h3,h2" ipv6hint=2804:3300:b1ff:ffff::76
+who06.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+
+; Grupo C - so HTTP/3 (UDP); no-default-alpn tira o http/1.1 implicito
+who07.traefix   IN HTTPS  1 . alpn="h3" no-default-alpn ipv4hint=170.254.137.76
+who07.traefix   IN A      170.254.137.76
+who08.traefix   IN HTTPS  1 . alpn="h3" no-default-alpn ipv6hint=2804:3300:b1ff:ffff::76
+who08.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+who09.traefix   IN HTTPS  1 . alpn="h3" no-default-alpn ipv4hint=170.254.137.76 ipv6hint=2804:3300:b1ff:ffff::76
+who09.traefix   IN A      170.254.137.76
+who09.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+
+; Grupo D - so HTTP/2 (TCP)
+who10.traefix   IN HTTPS  1 . alpn="h2" ipv4hint=170.254.137.76
+who10.traefix   IN A      170.254.137.76
+who11.traefix   IN HTTPS  1 . alpn="h2" ipv6hint=2804:3300:b1ff:ffff::76
+who11.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+who12.traefix   IN HTTPS  1 . alpn="h2" ipv4hint=170.254.137.76 ipv6hint=2804:3300:b1ff:ffff::76
+who12.traefix   IN A      170.254.137.76
+who12.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+
+; Grupo E - so HTTP/1.1 (TCP)
+who13.traefix   IN HTTPS  1 . alpn="http/1.1" ipv4hint=170.254.137.76
+who13.traefix   IN A      170.254.137.76
+who14.traefix   IN HTTPS  1 . alpn="http/1.1" ipv6hint=2804:3300:b1ff:ffff::76
+who14.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+who15.traefix   IN HTTPS  1 . alpn="http/1.1" ipv4hint=170.254.137.76 ipv6hint=2804:3300:b1ff:ffff::76
+who15.traefix   IN A      170.254.137.76
+who15.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+
+; Grupo F - variacoes do registro HTTPS
+; who16: HTTPS sem dicas de IP; o cliente busca A e AAAA (o caso mais comum na Internet)
+who16.traefix   IN HTTPS  1 . alpn="h3,h2"
+who16.traefix   IN A      170.254.137.76
+who16.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+; who17: dicas incompletas; existe AAAA, mas o HTTPS so traz ipv4hint
+who17.traefix   IN HTTPS  1 . alpn="h3,h2" ipv4hint=170.254.137.76
+who17.traefix   IN A      170.254.137.76
+who17.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+; who18: so o HTTPS com dicas, sem A nem AAAA; muitos clientes nao conectam
+who18.traefix   IN HTTPS  1 . alpn="h3,h2" ipv4hint=170.254.137.76 ipv6hint=2804:3300:b1ff:ffff::76
+; who19: AliasMode (prioridade 0), o HTTPS aponta para outro nome
+who19.traefix   IN HTTPS  0 who04.traefix.tmsoft.com.br.
+who19.traefix   IN A      170.254.137.76
+who19.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+; who20: ordem invertida; o cliente deve preferir h2 e deixar o h3 de reserva
+who20.traefix   IN HTTPS  1 . alpn="h2,h3" ipv4hint=170.254.137.76 ipv6hint=2804:3300:b1ff:ffff::76
+who20.traefix   IN A      170.254.137.76
+who20.traefix   IN AAAA   2804:3300:b1ff:ffff::76
+```
+
+**CUIDADO**: lembre de **aumentar o serial do SOA** antes de recarregar a zona (`rndc reload tmsoft.com.br`
+no BIND). Painéis de DNS (Cloudflare, Route 53, registro.br) aceitam o tipo `HTTPS` com os mesmos campos:
+prioridade, destino (`.` quer dizer "o próprio nome") e parâmetros.
+
+**CUIDADO**: na Cloudflare, os nomes com proxy ligado (nuvem laranja) recebem `A`, `AAAA` e `HTTPS` da
+própria Cloudflare, e o teste passa a medir a Cloudflare, não o seu servidor. Deixe esses nomes **só DNS**.
+
+Para conferir o que o DNS publicou, execute:
+
+```Bash
+for n in $(seq -w 1 20); do
+    H=who$n.traefix.tmsoft.com.br;
+    echo "== $H";
+    dig +short A $H;
+    dig +short AAAA $H;
+    dig +short HTTPS $H;
+done;
+```
+
+O `dig` antigo mostra o tipo `HTTPS` como `TYPE65` em hexadecimal; a versão 9.16 ou mais nova do BIND
+já mostra os campos por extenso.
+
+### O lado do Traefix: trancar as outras portas
+
+O DNS de cada grupo só **avisa**. Para o servidor **recusar** o que não pertence ao grupo, use duas peças:
+
+- **Opção de TLS com `alpnProtocols`**: no TCP, o cliente e o servidor combinam o protocolo no handshake
+  (ALPN). Se a lista do servidor só tem `http/1.1`, quem pede `h2` cai no HTTP/1.1; se só tem `h3`,
+  nenhuma conexão TCP fecha o handshake, e o QUIC continua negociando `h3` por conta própria;
+- **Middleware que apaga o `Alt-Svc`**: o entrypoint com `http3=true` anuncia o HTTP/3 em toda resposta.
+  Nos grupos só TCP, o middleware `headers` com o valor vazio remove o anúncio, e o navegador não migra
+  para o QUIC.
+
+| Grupo | `alpnProtocols` no TCP | `Alt-Svc` | Resultado |
+|:------|:-----------------------|:----------|:----------|
+| A e B, F | padrão (`h2`, `http/1.1`) | anunciado | O cliente escolhe |
+| C | `h3` | anunciado | TCP recusado no handshake; só QUIC |
+| D | `h2` | apagado | HTTP/2 sobre TCP (veja a exceção abaixo) |
+| E | `http/1.1` | apagado | Só HTTP/1.1 sobre TCP |
+
+Para criar as rotas, salve em `$DATADIR/config/protocol-tests.yml` (o diretório `/config` do capítulo 2,
+lido pelo provider de arquivo):
+
+```yaml
+http:
+  middlewares:
+    no-alt-svc:
+      headers:
+        customResponseHeaders:
+          Alt-Svc: ""
+
+  routers:
+    who-auto:
+      rule: >-
+        Host(`who01.traefix.tmsoft.com.br`) || Host(`who02.traefix.tmsoft.com.br`) ||
+        Host(`who03.traefix.tmsoft.com.br`) || Host(`who04.traefix.tmsoft.com.br`) ||
+        Host(`who05.traefix.tmsoft.com.br`) || Host(`who06.traefix.tmsoft.com.br`) ||
+        Host(`who16.traefix.tmsoft.com.br`) || Host(`who17.traefix.tmsoft.com.br`) ||
+        Host(`who18.traefix.tmsoft.com.br`) || Host(`who19.traefix.tmsoft.com.br`) ||
+        Host(`who20.traefix.tmsoft.com.br`)
+      entryPoints: [websecure]
+      service: infopage@docker
+      tls:
+        certResolver: letsencrypt
+
+    who-h3:
+      rule: >-
+        Host(`who07.traefix.tmsoft.com.br`) || Host(`who08.traefix.tmsoft.com.br`) ||
+        Host(`who09.traefix.tmsoft.com.br`)
+      entryPoints: [websecure]
+      service: infopage@docker
+      tls:
+        certResolver: letsencrypt
+        options: only-h3
+
+    who-h2:
+      rule: >-
+        Host(`who10.traefix.tmsoft.com.br`) || Host(`who11.traefix.tmsoft.com.br`) ||
+        Host(`who12.traefix.tmsoft.com.br`)
+      entryPoints: [websecure]
+      middlewares: [no-alt-svc]
+      service: infopage@docker
+      tls:
+        certResolver: letsencrypt
+        options: only-h2
+
+    who-h1:
+      rule: >-
+        Host(`who13.traefix.tmsoft.com.br`) || Host(`who14.traefix.tmsoft.com.br`) ||
+        Host(`who15.traefix.tmsoft.com.br`)
+      entryPoints: [websecure]
+      middlewares: [no-alt-svc]
+      service: infopage@docker
+      tls:
+        certResolver: letsencrypt
+        options: only-h1
+
+tls:
+  options:
+    only-h3:
+      alpnProtocols: [h3]
+    only-h2:
+      alpnProtocols: [h2]
+    only-h1:
+      alpnProtocols: [http/1.1]
+```
+
+O serviço `infopage@docker` é o container de exemplo do capítulo 2; ele mostra, em cada resposta, o
+protocolo e o endereço que o Traefix viu (capítulo 13). Como o provider de arquivo está com `watch=true`,
+o Traefix lê o arquivo sem reiniciar.
+
+**ATENÇÃO**: o Go, que faz o TLS do Traefix, tem uma exceção: quando o servidor só fala `h2` e o cliente
+só pede `http/1.1`, a conexão é aceita sem ALPN e segue em HTTP/1.1. No grupo D, o navegador sempre pede
+`h2` e fica no HTTP/2; só um cliente que peça exclusivamente `http/1.1` (`curl --http1.1`) entra em
+HTTP/1.1. Não há opção de TLS que mude isso.
+
+**CUIDADO**: o certificado de cada nome é pedido pelo desafio HTTP-01, que exige o nome resolvendo para o
+servidor. Os nomes só IPv6 (`who02`, `who06`, `who08`, `who11`, `who14`) dependem de o servidor responder
+na porta 80 pelo IPv6; o `who18`, sem `A` nem `AAAA`, **não passa** no HTTP-01. Para ele, use um
+certificado curinga `*.traefix.tmsoft.com.br` emitido pelo desafio DNS-01.
+
+### Conferindo cada combinação
+
+O `curl` 8 com suporte a HTTP/3 testa cada caso sem depender do navegador: `-4` e `-6` fixam a família de
+IP, `--http1.1`, `--http2` e `--http3-only` fixam o protocolo. Para percorrer a matriz e ver o que o
+Traefix mediu, execute:
+
+```Bash
+D=traefix.tmsoft.com.br;
+
+for n in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15; do
+    for ip in -4 -6; do
+        for p in --http1.1 --http2 --http3-only; do
+            r=$(curl -s $ip $p -m 5 -o /dev/null \
+                -w '%{http_version} %{remote_ip}' https://who$n.$D/bench) || r='falhou';
+            printf 'who%s %s %-12s %s\n' "$n" "$ip" "$p" "$r";
+        done;
+    done;
+done;
+```
+
+O que esperar:
+
+- **who01, who05, who07, who10, who13**: tudo com `-6` falha (não há `AAAA`);
+- **who02, who06, who08, who11, who14**: tudo com `-4` falha (não há `A`);
+- **who07 a who09**: só `--http3-only` responde, com versão `3`;
+- **who10 a who12**: `--http2` responde com versão `2`; `--http1.1` responde com `1.1` pela exceção do
+  Go descrita acima; `--http3-only` também responde, porque o QUIC continua aberto na porta 443, mas o
+  navegador nunca chega lá, já que não recebe `Alt-Svc` nem registro `h3`;
+- **who13 a who15**: `--http1.1` e `--http2` respondem com versão `1.1` (o servidor não oferece `h2`), e o
+  `--http3-only` tem a mesma ressalva do QUIC.
+
+Para conferir que o `Alt-Svc` sumiu nos grupos só TCP, execute:
+
+```Bash
+curl -sI https://who03.traefix.tmsoft.com.br/ | grep -i alt-svc;
+    # alt-svc: h3=":443"; ma=2592000
+curl -sI https://who12.traefix.tmsoft.com.br/ | grep -i alt-svc;
+    # (nada)
+```
+
+No navegador, o teste que vale é o **grupo B e o grupo F**, porque o `curl` comum não consulta o registro
+`HTTPS`.
+Abra cada nome com a aba "Técnico" do infopage, ou com as ferramentas do desenvolvedor (coluna
+"Protocolo" na aba Rede), e compare:
+
+- **Chrome, Edge e Firefox** em geral só consultam o registro `HTTPS` com o DNS seguro (DoH) ligado;
+- **Safari** (macOS e iOS) consulta o registro `HTTPS` pelo DNS do sistema;
+- O suporte muda de uma versão para outra: o grupo F existe justamente para medir cada navegador.
+
+Na primeira visita ao `who03`, o protocolo aparece como `h2`; depois de recarregar, `h3`. No `who04`, já
+aparece `h3` na primeira, e essa diferença é o registro `HTTPS` funcionando.
+
+Referência: [RFC 9460 (registros SVCB e HTTPS)](https://www.rfc-editor.org/rfc/rfc9460),
+[RFC 9114 (HTTP/3)](https://www.rfc-editor.org/rfc/rfc9114), opções de TLS em
+[`docs/content/reference/routing-configuration/http/tls/tls-options.md`](docs/content/reference/routing-configuration/http/tls/tls-options.md).
+
+## 15 – Métricas
 
 Todas as métricas do Traefix saem nos mesmos backends do Traefik (Prometheus, Datadog, StatsD,
 InfluxDB 2 e OTLP). Para ligar o Prometheus, servido no entrypoint `traefik` (porta 8081 do capítulo 2), acrescente:
@@ -1263,7 +1565,7 @@ curl -s http://127.0.0.1:8081/metrics | grep ^traefik_cache_requests_total;
     # traefik_cache_requests_total{middleware="api-cache@docker",result="miss",store="default",tier=""} 31
 ```
 
-## 15 – Versões, imagens e manutenção do fork
+## 16 – Versões, imagens e manutenção do fork
 
 - **Ponto do fork**: tag `fork-point`, `master` do Traefik em `36b2bd1` (base `v3.8.0-rc.3`);
 - **Versão**: a tag da imagem e o `traefik version` seguem o `git describe`: a última tag do Traefix, os commits desde ela e o commit, por exemplo `v3.8.0-rc.3-traefix.1-1-g081a992ba`; antes da primeira tag era `fork-point-<n>-g<commit>`;
@@ -1275,7 +1577,7 @@ curl -s http://127.0.0.1:8081/metrics | grep ^traefik_cache_requests_total;
 Os detalhes técnicos de cada recurso (arquivos, ganchos no código do Traefik) ficam no
 [TRAEFIX.md](TRAEFIX.md).
 
-## 16 – Compilando a partir do código
+## 17 – Compilando a partir do código
 
 O Go exigido está no [`go.mod`](go.mod). Para compilar o binário na sua máquina (a WebUI é gerada
 num container, então o Docker precisa estar de pé), execute:
@@ -1322,7 +1624,7 @@ Onde fica o código do Traefix dentro do repositório:
 | `scripts/traefix/` | Build, deploy e testes de ponta a ponta |
 | `infopage/` | Página que mostra o que o Traefix mediu |
 
-## 17 – Licença e créditos
+## 18 – Licença e créditos
 
 O Traefix é distribuído sob a mesma [licença MIT](LICENSE.md) do Traefik. Ele é um fork do
 [Traefik](https://github.com/traefik/traefik), de Containous SAS e Traefik Labs, a quem pertence o
