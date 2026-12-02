@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -346,4 +347,32 @@ func TestMesh_knownPeers(t *testing.T) {
 	first.advance(time.Minute)
 
 	assert.Empty(t, first.mesh.knownPeers())
+}
+
+func TestMesh_exchangePeerCapAndAddressPreservation(t *testing.T) {
+	first := newTestNode(t, "srv1", testToken, nil)
+	second := newTestNode(t, "srv2", testToken, nil, first.address)
+
+	second.waitLinked("srv1")
+
+	// Sending 8 bogus addresses via sourceExchange must not evict the active/configured address of srv1.
+	bogus := make([]string, 0, maxPeerAddresses)
+	for i := range maxPeerAddresses {
+		bogus = append(bogus, fmt.Sprintf("198.51.100.%d:9999", i+1))
+	}
+	second.mesh.learn(sourceExchange, "srv1", bogus)
+
+	link, ok := second.linkTo("srv1")
+	require.True(t, ok)
+	assert.Contains(t, link.Addresses, first.address)
+
+	// Learning distinct peers via sourceExchange must not exceed maxExchangedPeers total entries.
+	for i := range maxExchangedPeers + 20 {
+		second.mesh.learn(sourceExchange, fmt.Sprintf("peer-%d", i), []string{fmt.Sprintf("198.51.101.%d:%d", (i%250)+1, 10000+i)})
+	}
+
+	second.mesh.mu.Lock()
+	total := len(second.mesh.entries)
+	second.mesh.mu.Unlock()
+	assert.LessOrEqual(t, total, maxExchangedPeers)
 }

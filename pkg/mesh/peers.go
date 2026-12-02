@@ -138,6 +138,10 @@ func (m *Mesh) learnAt(source, nodeID string, addresses []string, learnedAt, las
 	}
 
 	if !known {
+		if source == sourceExchange && len(m.entries) >= maxExchangedPeers {
+			return
+		}
+
 		entry = m.addEntryLocked(nodeID, addresses, source, learnedAt)
 		entry.lastContact = lastContact
 		m.byNode[nodeID] = entry
@@ -154,7 +158,15 @@ func (m *Mesh) learnAt(source, nodeID string, addresses []string, learnedAt, las
 	entry.sources[source] = struct{}{}
 
 	// What is told now comes before what was known: an instance that moved is found at its new address first.
-	if merged := mergeAddresses(addresses, entry.addresses); !slices.Equal(merged, entry.addresses) {
+	// However, peer exchange must not evict addresses of a configured or currently connected peer.
+	_, configured := entry.sources[sourcePeers]
+	var merged []string
+	if source == sourceExchange && (configured || entry.link.snapshot().Up) {
+		merged = mergeAddresses(entry.addresses, addresses)
+	} else {
+		merged = mergeAddresses(addresses, entry.addresses)
+	}
+	if !slices.Equal(merged, entry.addresses) {
 		entry.addresses = merged
 		m.dirty = true
 
