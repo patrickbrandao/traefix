@@ -536,3 +536,34 @@ func TestProvider_checkStore(t *testing.T) {
 	provider = &Provider{Configuration: &Configuration{}, ResolverName: "le", Store: NewDirStore(t.TempDir())}
 	require.NoError(t, checkStore(provider))
 }
+
+func TestRedisStore_flushRetriesFailedTcertsExport(t *testing.T) {
+	server := miniredis.RunT(t)
+	store := newTestRedisStore(t, server, "srv1")
+	store.setTcertsPrefix("le", "tcerts")
+
+	cert := newStoreTestCertificate(t, in90Days(), "retry-tcerts.example.com")
+	store.merge("le", []*CertAndStore{cert}, true)
+
+	// Force the tcerts key to be a wrong Redis type so storeTcertsIfNotOlder fails while main cert write succeeds.
+	server.HSet("tcerts:cert:retry-tcerts.example.com", "k", "v")
+
+	_, err := store.flush("le")
+	require.NoError(t, err)
+
+	store.mu.Lock()
+	assert.Empty(t, store.resolver("le").dirty)
+	assert.Len(t, store.resolver("le").tcertsDirty, 1)
+	store.mu.Unlock()
+
+	// Once the transient error clears, the next flush retries tcerts export and clears tcertsDirty.
+	server.Del("tcerts:cert:retry-tcerts.example.com")
+
+	_, err = store.flush("le")
+	require.NoError(t, err)
+
+	assert.True(t, server.Exists("tcerts:cert:retry-tcerts.example.com"))
+	store.mu.Lock()
+	assert.Empty(t, store.resolver("le").tcertsDirty)
+	store.mu.Unlock()
+}

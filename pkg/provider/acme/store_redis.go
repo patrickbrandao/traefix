@@ -86,8 +86,10 @@ type redisResolver struct {
 
 	certs map[string]*redisCert
 	// dirty holds the certificates that the server does not have yet.
-	dirty    map[string]struct{}
-	watchers []func()
+	dirty map[string]struct{}
+	// tcertsDirty holds the certificates whose traefik-certs export still needs to be written.
+	tcertsDirty map[string]struct{}
+	watchers    []func()
 }
 
 type redisCert struct {
@@ -367,7 +369,11 @@ func (s *RedisStore) coordinatorFor(resolverName string) *coordinator {
 func (s *RedisStore) resolver(resolverName string) *redisResolver {
 	resolver, ok := s.resolvers[resolverName]
 	if !ok {
-		resolver = &redisResolver{certs: map[string]*redisCert{}, dirty: map[string]struct{}{}}
+		resolver = &redisResolver{
+			certs:       map[string]*redisCert{},
+			dirty:       map[string]struct{}{},
+			tcertsDirty: map[string]struct{}{},
+		}
 		s.resolvers[resolverName] = resolver
 	}
 
@@ -579,17 +585,26 @@ func (s *RedisStore) flush(resolverName string) (bool, error) {
 	for id := range resolver.dirty {
 		pending[id] = resolver.certs[id]
 	}
+	toExport := make(map[string]*redisCert, len(resolver.tcertsDirty))
+	for id := range resolver.tcertsDirty {
+		if entry, ok := resolver.certs[id]; ok {
+			toExport[id] = entry
+		}
+	}
 	s.mu.Unlock()
 
-	if len(pending) == 0 {
+	if len(pending) == 0 && len(toExport) == 0 {
 		return false, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), redisStoreTimeout)
-	defer cancel()
-
 	conflict := false
-	var written []*redisCert
+	wroteAny := false
+
+	defer func() {
+		if len(toExport) > 0 {
+			s.exportTcerts(resolverName, toExport)
+		}
+	}()
 
 	for _, id := range slices.Sorted(maps.Keys(pending)) {
 		entry := pending[id]
@@ -609,7 +624,9 @@ func (s *RedisStore) flush(resolverName string) (bool, error) {
 
 		keys := []string{s.key(resolverName, "cert", id), s.key(resolverName, "certs"), s.key(resolverName, "version")}
 
-		version, err := storeCertIfNotOlder.Run(ctx, s.cluster.Client(), keys, data, entry.notAfter, id).Int64()
+		writeCtx, cancel := context.WithTimeout(context.Background(), redisStoreTimeout)
+		version, err := storeCertIfNotOlder.Run(writeCtx, s.cluster.Client(), keys, data, entry.notAfter, id).Int64()
+		cancel()
 		if err != nil {
 			return conflict, err
 		}
@@ -617,13 +634,17 @@ func (s *RedisStore) flush(resolverName string) (bool, error) {
 		if version == 0 {
 			conflict = true
 		} else {
-			written = append(written, entry)
+			wroteAny = true
+			toExport[id] = entry
 		}
 
 		s.mu.Lock()
 		// The certificate may have been replaced while it was sent: then it stays to be sent.
 		if resolver.certs[id] == entry {
 			delete(resolver.dirty, id)
+			if version != 0 {
+				resolver.tcertsDirty[id] = struct{}{}
+			}
 		}
 		// The copy is only known to be current when this write is the single one since the last read.
 		if known, _ := strconv.ParseInt(resolver.version, 10, 64); version != 0 && version == known+1 {
@@ -634,13 +655,13 @@ func (s *RedisStore) flush(resolverName string) (bool, error) {
 		s.mu.Unlock()
 	}
 
-	if len(written) == 0 {
+	if !wroteAny {
 		return conflict, nil
 	}
 
-	s.exportTcerts(ctx, written)
-
-	if err := s.cluster.Publish(ctx, redisStoreEvent, resolverName); err != nil {
+	pubCtx, cancel := context.WithTimeout(context.Background(), redisStoreTimeout)
+	defer cancel()
+	if err := s.cluster.Publish(pubCtx, redisStoreEvent, resolverName); err != nil {
 		// The other instances find the certificates at their next check.
 		log.Debug().Err(err).Str(logs.ProviderName, resolverName+resolverSuffix).Msg("Unable to announce the certificates to the cluster")
 	}
@@ -650,7 +671,7 @@ func (s *RedisStore) flush(resolverName string) (bool, error) {
 
 // exportTcerts writes the certificates the way the traefik-certs project stores them: one key per domain,
 // with the cert.json document, and the domain announced on a channel.
-func (s *RedisStore) exportTcerts(ctx context.Context, written []*redisCert) {
+func (s *RedisStore) exportTcerts(resolverName string, written map[string]*redisCert) {
 	s.mu.Lock()
 	certs := map[string][]*CertAndStore{}
 	prefixes := map[string]string{}
@@ -666,14 +687,18 @@ func (s *RedisStore) exportTcerts(ctx context.Context, written []*redisCert) {
 	layout := certLayout(certs)
 
 	names := map[string]struct{}{}
-	for _, entry := range written {
+	entryNames := make(map[string][]string, len(written))
+	for id, entry := range written {
 		for _, domain := range entry.cert.Domain.ToStrArray() {
 			name := strings.TrimPrefix(domain, "*.")
+			wildcard := dirStoreWildcardPrefix + name
 			names[name] = struct{}{}
-			names[dirStoreWildcardPrefix+name] = struct{}{}
+			names[wildcard] = struct{}{}
+			entryNames[id] = append(entryNames[id], name, wildcard)
 		}
 	}
 
+	failed := map[string]struct{}{}
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		claim, ok := layout[name]
 		if !ok || prefixes[claim.resolverName] == "" {
@@ -695,21 +720,45 @@ func (s *RedisStore) exportTcerts(ctx context.Context, written []*redisCert) {
 		sans := slices.Clone(doc.SANs)
 		slices.Sort(sans)
 
-		stored, err := storeTcertsIfNotOlder.Run(ctx, s.cluster.Client(), []string{prefix + ":cert:" + name},
+		exportCtx, cancel := context.WithTimeout(context.Background(), redisStoreTimeout)
+		stored, err := storeTcertsIfNotOlder.Run(exportCtx, s.cluster.Client(), []string{prefix + ":cert:" + name},
 			data, doc.NotAfterUnix, doc.CertMD5, strings.Join(sans, ",")).Int()
+		cancel()
 
 		countStoreWrite(claim.resolverName, "tcerts", err)
 
 		if err != nil {
+			failed[name] = struct{}{}
 			log.Warn().Err(err).Str(logs.ProviderName, claim.resolverName+resolverSuffix).Str("domain", name).
 				Msg("Unable to write the traefik-certs copy of a certificate")
 			continue
 		}
 
 		if stored == 1 {
-			_ = s.cluster.Client().Publish(ctx, prefix+":events", name).Err()
+			pubCtx, pubCancel := context.WithTimeout(context.Background(), redisStoreTimeout)
+			_ = s.cluster.Client().Publish(pubCtx, prefix+":events", name).Err()
+			pubCancel()
 		}
 	}
+
+	s.mu.Lock()
+	resolver := s.resolver(resolverName)
+	for id, entry := range written {
+		if resolver.certs[id] != entry {
+			continue
+		}
+		ok := true
+		for _, name := range entryNames[id] {
+			if _, bad := failed[name]; bad {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			delete(resolver.tcertsDirty, id)
+		}
+	}
+	s.mu.Unlock()
 }
 
 // newRedisCert returns the identifier and the copy of a certificate.
