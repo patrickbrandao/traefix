@@ -14,8 +14,9 @@ Tiny Go webserver that prints OS information and HTTP request to output.
 
 Returns the infopage information (request and network information).
 
-A `GET` whose `Accept` header contains `text/html` (a browser) gets the HTML page, with the "Resumo" and
-"Técnico" tabs; other clients, such as curl, get the text output. `format=html` or `format=text` forces
+A `GET` whose `Accept` header contains `text/html` (a browser) gets the HTML page, with the "Resumo",
+"Técnico" and "Links" tabs (the last one lists the endpoints and ready-made curl commands with the address the
+browser used); other clients, such as curl, get the text output. `format=html` or `format=text` forces
 one of them.
 
 #### `/assets/*`

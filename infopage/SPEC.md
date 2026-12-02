@@ -41,7 +41,7 @@ gRPC). Acrescenta:
 
 HTML, CSS e JavaScript simples e estáticos, sem framework nem build, sem recursos externos. Largura
 fixa de 880 px centralizada (fluida abaixo disso), tema claro/escuro por `prefers-color-scheme`. Textos
-em português do Brasil. A aba ativa fica no fragmento (`#tecnico`).
+em português do Brasil. A aba ativa fica no fragmento (`#tecnico`, `#links`).
 
 ### Aba "Resumo" (para pessoas)
 
@@ -113,6 +113,24 @@ em português do Brasil. A aba ativa fica no fragmento (`#tecnico`).
 - **Servidor infopage**: nome, hostname, IPs.
 - **Regras da pontuação**: todas as regras avaliadas, com valor, esperado, estado e pontos.
 - Botões **Copiar JSON** e **Baixar JSON** (`{server, browser, score}`).
+
+### Aba "Links" (endpoints e comandos prontos)
+
+Montada no navegador com o **endereço detectado** (`location.origin`: esquema, host e porta pelos quais o
+visitante chegou), para que cada URL e cada comando sirva como está. Todo item tem um botão **Copiar**
+(`navigator.clipboard`, com reserva por `execCommand` em HTTP sem TLS).
+
+- **Endereço detectado**: a origem, esquema, host, porta e o endereço do visitante.
+- **Páginas**: `/`, `/#tecnico`, `/#links`, `/?format=text`.
+- **Endpoints para testes**: `/info.md`, `/info.json`, `section=`, o manifesto, `/api`, `/api/session`, `wait`,
+  `/data`, `/bench`, `/health`, `/openapi.yaml` e o WebSocket `/echo` (`wss://` ou `ws://`). O `POST /health`,
+  que muda o estado do servidor, fica de fora.
+- **Exemplos de curl**, em quatro grupos: o básico (texto, Markdown, seções, `jq`), protocolo e família de
+  endereço (`--http1.1`, `--http2`, `--http3-only`, `-4`, `-6`, `--tls-max`, `-A`), comparação de dois clientes
+  (`diff` do manifesto) e tempo, vazão e saúde (`-w`, `/data`, `wait`, `/health`). URLs com `?` ou `&` saem
+  entre aspas simples.
+
+Um endpoint novo ou um parâmetro novo de consulta pede a linha correspondente em `renderLinks` (`app.js`).
 
 ## Requisições da sessão
 

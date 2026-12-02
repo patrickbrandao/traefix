@@ -327,7 +327,7 @@ Especificação: `tmp/report-http-cache.md` (sete etapas). Implementado até ago
 
 `infopage/` (fork do `traefik/whoami`, imagem `tmsoftbrasil/traefix-infopage`, em
 https://infopage.traefix.tmsoft.com.br) mostra ao visitante as informações do navegador e os cabeçalhos
-do Traefix, nas abas "Resumo" e "Técnico", com uma pontuação de automação explicável (`infopage/SCORE.md`:
+do Traefix, nas abas "Resumo", "Técnico" e "Links" (endpoints e comandos curl prontos, com o endereço detectado), com uma pontuação de automação explicável (`infopage/SCORE.md`:
 coerência UA × TLS × HTTP/2 × TCP, clientes medidos, listas de robôs, nuvens e iCloud Private Relay).
 Especificação: `infopage/SPEC.md`. Para testes automatizados, `/info.md` (um `- chave: valor` por linha) e
 `/info.json` (os mesmos parâmetros num objeto plano) trazem tudo o que o infopage sabe da requisição, com as

@@ -36,6 +36,11 @@ func TestInfopageHandlerFormats(t *testing.T) {
 				if strings.Contains(body, dataPlaceholder) {
 					t.Fatal("placeholder not replaced")
 				}
+				for _, tab := range []string{"resumo", "tecnico", "links"} {
+					if !strings.Contains(body, `id="tab-`+tab+`"`) || !strings.Contains(body, `<section id="`+tab+`"`) {
+						t.Errorf("tab %s missing", tab)
+					}
+				}
 				return
 			}
 			if !strings.Contains(body, "Hostname:") || strings.Contains(body, "<html") {

@@ -1338,21 +1338,166 @@
     })]));
   }
 
+  // ---------- links ----------
+
+  // copyText falls back to a hidden textarea: navigator.clipboard only exists in a secure context, and the page is
+  // also served over plain HTTP.
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+    return new Promise(function (resolve, reject) {
+      var ta = el('textarea', { 'class': 'offscreen', readonly: '' });
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.remove();
+      if (ok) resolve(); else reject(new Error('copy'));
+    });
+  }
+
+  function copyButton(text) {
+    var btn = el('button', { type: 'button', 'class': 'small-btn copy-btn', text: 'Copiar' });
+    btn.addEventListener('click', function () {
+      copyText(text).then(function () { return 'Copiado!'; }, function () { return 'Falhou'; }).then(function (label) {
+        btn.textContent = label;
+        setTimeout(function () { btn.textContent = 'Copiar'; }, 1500);
+      });
+    });
+    return btn;
+  }
+
+  // shq quotes a URL for the shell only when it has a character the shell would interpret (?, &).
+  function shq(s) {
+    return /^[A-Za-z0-9_.:\/\[\]%@,+=-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'";
+  }
+
+  function linkRows(rows) {
+    return el('div', { 'class': 'link-list' }, rows.map(function (r) {
+      var isHTTP = /^https?:/.test(r.url);
+      return el('div', { 'class': 'link-row' }, [
+        el('div', { 'class': 'link-head' }, [el('strong', { text: r.path }), el('span', { text: r.text })]),
+        el('div', { 'class': 'link-url' }, [
+          isHTTP ? el('a', { href: r.url, target: '_blank', rel: 'noopener', text: r.url }) : el('code', { text: r.url }),
+          copyButton(r.url)
+        ])
+      ]);
+    }));
+  }
+
+  function cmdRows(rows) {
+    return el('div', { 'class': 'link-list' }, rows.map(function (r) {
+      return el('div', { 'class': 'link-row' }, [
+        el('div', { 'class': 'link-head' }, [el('span', { text: r.text })]),
+        el('div', { 'class': 'link-url' }, [el('pre', { text: r.cmd }), copyButton(r.cmd)])
+      ]);
+    }));
+  }
+
+  // renderLinks documents the endpoints with the address the browser used to reach the page, so that every URL
+  // and command can be copied as is.
+  function renderLinks() {
+    var root = document.getElementById('links');
+    var origin = location.origin;
+    var secure = location.protocol === 'https:';
+    var u = function (path) { return origin + path; };
+    var c = function (flags, path, tail) { return 'curl -s ' + (flags ? flags + ' ' : '') + shq(u(path)) + (tail || ''); };
+
+    root.appendChild(card('Endereço detectado', 'O endereço pelo qual o seu navegador chegou a esta página. Todos os links e comandos abaixo usam ele.', [
+      el('div', { 'class': 'link-url' }, [el('code', { 'class': 'origin', text: origin }), copyButton(origin)]),
+      dl([
+        ['Esquema', secure ? 'https (TLS)' : 'http (sem TLS: não há JA3, JA4 nem os dados do ClientHello)'],
+        ['Host', location.hostname],
+        ['Porta', location.port || (secure ? '443 (padrão)' : '80 (padrão)')],
+        ['Seu endereço', tx('Src-Ip') || hostOf(data.remoteAddr)]
+      ])
+    ]));
+
+    root.appendChild(card('Páginas', 'Para abrir no navegador.', [linkRows([
+      { path: '/', text: 'Esta página, na aba Resumo.', url: u('/') },
+      { path: '/#tecnico', text: 'Aba Técnico: todos os cabeçalhos e valores.', url: u('/#tecnico') },
+      { path: '/#links', text: 'Esta aba.', url: u('/#links') },
+      { path: '/?format=text', text: 'A saída em texto que o curl recebe, vista no navegador.', url: u('/?format=text') }
+    ])]));
+
+    root.appendChild(card('Endpoints para testes', 'Cada um responde com os dados da requisição que o chamou: o resultado de um curl descreve o curl, não este navegador.', [linkRows([
+      { path: '/info.md', text: 'Todos os parâmetros da requisição, uma linha "- chave: valor" por parâmetro.', url: u('/info.md') },
+      { path: '/info.json', text: 'Os mesmos parâmetros num objeto JSON plano (params).', url: u('/info.json') },
+      { path: '/info.md?section=…', text: 'Só as seções pedidas, separadas por vírgula: infopage, server, request, tls, header, header_order, traefix, client, derived, analysis, manifest, score, rule, session, env.', url: u('/info.md?section=traefix,derived') },
+      { path: '/info.md?section=manifest', text: 'Manifesto dos protocolos: as mesmas linhas em toda requisição, feito para o diff entre dois clientes.', url: u('/info.md?section=manifest') },
+      { path: '/api', text: 'JSON com cabeçalhos, pontuação, derivados, avaliação e manifesto.', url: u('/api') },
+      { path: '/api/session', text: 'Requisições desta sessão (precisa do cookie deste navegador).', url: u('/api/session') },
+      { path: '/?format=text', text: 'Texto simples: servidor, pontuação e a requisição como chegou ao backend.', url: u('/?format=text') },
+      { path: '/?wait=2s', text: 'Atrasa a resposta pelo tempo pedido (duração do Go: 500ms, 2s).', url: u('/?format=text&wait=2s') },
+      { path: '/data?size=…&unit=…', text: 'Corpo do tamanho pedido (unit: kb, mb, gb), para medir vazão. Com attachment=true, vem como download.', url: u('/data?size=10&unit=mb') },
+      { path: '/bench', text: 'Resposta mínima ("1"), para medir latência e carga.', url: u('/bench') },
+      { path: '/health', text: 'Verificação de saúde: status 200 sem corpo.', url: u('/health') },
+      { path: '/openapi.yaml', text: 'Descrição OpenAPI destes endpoints.', url: u('/openapi.yaml') },
+      { path: '/echo', text: 'WebSocket que devolve cada mensagem recebida.', url: (secure ? 'wss://' : 'ws://') + location.host + '/echo' }
+    ])]));
+
+    root.appendChild(card('curl: o básico', 'O curl não envia Accept: text/html, então recebe texto na raiz.', [cmdRows([
+      { text: 'Saída em texto, com a pontuação e a requisição vista pelo backend.', cmd: c('', '/') },
+      { text: 'Todos os parâmetros em Markdown.', cmd: c('', '/info.md') },
+      { text: 'Só os cabeçalhos do Traefix, separados campo a campo.', cmd: c('', '/info.md?section=traefix') },
+      { text: 'Só as impressões digitais (JA3, JA4, JA4H, JA4T, Akamai).', cmd: c('', '/info.md?section=traefix') + " | grep -Ei 'ja3|ja4|\\.h2:'" },
+      { text: 'Valores derivados e avaliação TCP/IP.', cmd: c('', '/info.md?section=derived,analysis') },
+      { text: 'JSON plano, com o jq.', cmd: c('', '/info.json') + ' | jq .params' },
+      { text: 'Uma chave só.', cmd: c('', '/info.json') + " | jq -r '.params[\"traefix.ja4\"]'" },
+      { text: 'Pontuação de automação e as regras que pontuaram.', cmd: c('', '/info.md?section=score,rule') },
+      { text: 'A página HTML, como o navegador recebe.', cmd: c('', '/?format=html') }
+    ])]));
+
+    root.appendChild(card('curl: protocolo e família de endereço', 'Cada versão do HTTP e cada família de IP gera um fingerprint diferente. O --http3-only pede um curl compilado com HTTP/3 (veja "curl -V") e o HTTP/3 ativo no entrypoint.', [cmdRows([
+      { text: 'HTTP/1.1.', cmd: c('--http1.1', '/info.md?section=traefix') },
+      { text: 'HTTP/2.', cmd: c('--http2', '/info.md?section=traefix') },
+      { text: 'HTTP/3 (QUIC).', cmd: c('--http3-only', '/info.md?section=traefix') },
+      { text: 'Só IPv4.', cmd: c('-4', '/info.md?section=traefix,derived') },
+      { text: 'Só IPv6.', cmd: c('-6', '/info.md?section=traefix,derived') },
+      { text: 'TLS 1.2 no máximo.', cmd: c('--tls-max 1.2', '/info.md?section=traefix') },
+      { text: 'Com o User-Agent de um navegador: o TLS do curl continua denunciando.', cmd: c("-A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36'", '/info.md?section=score,rule') }
+    ])]));
+
+    root.appendChild(card('curl: comparar dois clientes', 'O manifesto tem as mesmas linhas em toda requisição: o diff mostra só o que mudou. Os comandos com <( ) pedem bash ou zsh.', [cmdRows([
+      { text: 'Manifesto desta requisição.', cmd: c('', '/info.md?section=manifest') },
+      { text: 'HTTP/1.1 contra HTTP/2.', cmd: 'diff <(' + c('--http1.1', '/info.md?section=manifest') + ') <(' + c('--http2', '/info.md?section=manifest') + ')' },
+      { text: 'IPv4 contra IPv6.', cmd: 'diff <(' + c('-4', '/info.md?section=manifest') + ') <(' + c('-6', '/info.md?section=manifest') + ')' },
+      { text: 'Guardar num arquivo, para comparar com outra máquina.', cmd: c('', '/info.md?section=manifest') + ' > manifest-$(hostname).md' }
+    ])]));
+
+    root.appendChild(card('curl: tempo, vazão e saúde', null, [cmdRows([
+      { text: 'Tempos da conexão medidos pelo curl.', cmd: c("-o /dev/null -w 'dns %{time_namelookup}s  tcp %{time_connect}s  tls %{time_appconnect}s  total %{time_total}s  http/%{http_version}\\n'", '/bench') },
+      { text: 'Tempos medidos pelo Traefix, do lado do servidor.', cmd: c('', '/info.md?section=traefix') + " | grep -E 'timing|rtt'" },
+      { text: 'Download de 10 MB, com a velocidade.', cmd: c("-o /dev/null -w '%{size_download} bytes em %{time_total}s (%{speed_download} B/s)\\n'", '/data?size=10&unit=mb') },
+      { text: 'Resposta atrasada em 2 s.', cmd: c("-o /dev/null -w '%{time_total}s\\n'", '/?wait=2s') },
+      { text: 'Status da verificação de saúde.', cmd: c("-o /dev/null -w '%{http_code}\\n'", '/health') },
+      { text: 'Cabeçalhos da resposta.', cmd: c('-D - -o /dev/null', '/info.md') }
+    ])]));
+  }
+
   // ---------- tabs and actions ----------
 
+  var tabs = ['resumo', 'tecnico', 'links'];
+
   function selectTab(id) {
-    ['resumo', 'tecnico'].forEach(function (t) {
+    tabs.forEach(function (t) {
       document.getElementById(t).hidden = t !== id;
       document.getElementById('tab-' + t).setAttribute('aria-selected', String(t === id));
     });
     if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
   }
 
-  document.getElementById('tab-resumo').addEventListener('click', function () { selectTab('resumo'); });
-  document.getElementById('tab-tecnico').addEventListener('click', function () { selectTab('tecnico'); });
-  var fromHash = function () { selectTab(location.hash === '#tecnico' ? 'tecnico' : 'resumo'); };
+  tabs.forEach(function (t) {
+    document.getElementById('tab-' + t).addEventListener('click', function () { selectTab(t); });
+  });
+  var fromHash = function () {
+    var id = location.hash.slice(1);
+    selectTab(tabs.indexOf(id) >= 0 ? id : 'resumo');
+  };
   window.addEventListener('hashchange', fromHash);
-  if (location.hash === '#tecnico') fromHash();
+  if (location.hash.length > 1) fromHash();
+
+  renderLinks();
 
   collect().then(function (b) {
     renderResumo(b);
