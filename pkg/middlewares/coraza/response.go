@@ -118,9 +118,10 @@ func (r *responseWriter) FlushError() error {
 	if !r.wroteHeader {
 		r.WriteHeader(http.StatusOK)
 	}
-	if !r.allowFlush || !r.headerFlushed {
+	if !r.allowFlush {
 		return nil
 	}
+	r.flushHeader()
 	return http.NewResponseController(r.w).Flush()
 }
 

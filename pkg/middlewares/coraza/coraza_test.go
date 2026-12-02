@@ -257,6 +257,22 @@ func TestCoraza_flush(t *testing.T) {
 		assert.Equal(t, -1, rec.flushedAt)
 		assert.Equal(t, "chunk", rec.Body.String())
 	})
+
+	t.Run("flush before first write sends headers immediately", func(t *testing.T) {
+		sse := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			rw.Header().Set("Content-Type", "text/event-stream")
+			rw.WriteHeader(http.StatusOK)
+			require.NoError(t, http.NewResponseController(rw).Flush())
+		})
+		h := newWAF(t, "flush-sse", dynamic.Coraza{Directives: []string{
+			"SecRuleEngine On", "SecResponseBodyAccess On", "SecResponseBodyMimeType text/plain",
+		}}, sse)
+		rec := &flushRecorder{ResponseRecorder: httptest.NewRecorder(), flushedAt: -1}
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/", nil))
+
+		assert.Equal(t, 0, rec.flushedAt)
+		assert.Equal(t, http.StatusOK, rec.Code)
+	})
 }
 
 func TestCoraza_hijack(t *testing.T) {
