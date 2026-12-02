@@ -1138,6 +1138,105 @@ mediu: impressões digitais, cabeçalhos `X-Traefix-*`, versão do TLS, HTTP/2 o
 - **Imagem**: `tmsoftbrasil/traefix-infopage`, usada no exemplo do capítulo 2;
 - **Regra**: todo recurso novo do Traefix transmitido em cabeçalho aparece no infopage.
 
+O infopage é um espelho: ele devolve o que recebeu. Atrás do Traefix, isso inclui o que o Traefix mediu
+da conexão (TLS, HTTP/2, TCP, tempos), que chega ao backend nos cabeçalhos `X-Traefix-*`. O mesmo
+endereço responde de formas diferentes conforme quem pergunta:
+
+| URL | Resposta | Para que serve |
+|---|---|---|
+| `/` no navegador | página HTML | Abas "Resumo" e "Técnico", pontuação de automação, linha do tempo da conexão |
+| `/` no curl, ou `/?format=text` | texto | Servidor, endereço do visitante, pontuação e a requisição crua |
+| `/info.md` | Markdown | **Todos os parâmetros**, um por linha (`- chave: valor`), agrupados por seção |
+| `/info.json` | JSON | Os mesmos parâmetros, num objeto plano: o ideal para testes automatizados |
+| `/api` | JSON | Os dados do `whoami` com os cabeçalhos como listas e a pontuação estruturada |
+| `/api/session` | JSON | As últimas 30 requisições do navegador (cookie `infopage_sid`, 30 min) |
+| `/data?size=10&unit=MB` | bytes | Corpo do tamanho pedido, para testar banda e cache |
+| `/bench` | `1` | Resposta mínima, para medir vazão |
+| `/health` | código HTTP | `GET` devolve o código atual (200); `POST` com `500` troca o código |
+| `/echo` | WebSocket | Devolve cada mensagem recebida |
+| `/openapi.yaml` | YAML | Especificação OpenAPI das rotas HTTP |
+
+Qualquer outro caminho (`/qualquer/coisa`) responde como `/`. As rotas `/`, `/api`, `/info.md` e
+`/info.json` aceitam `env=true`, que acrescenta as variáveis de ambiente do container; `/` aceita
+`wait=2s`, que atrasa a resposta.
+
+O `/info.md` e o `/info.json` trazem as seções `infopage`, `server`, `request` (com `query.*` e os nomes
+dos cookies), `tls` (só quando o próprio infopage termina o TLS), `header` (todos os cabeçalhos),
+`header_order` (a ordem em que o cliente enviou os cabeçalhos), `traefix` (cada `X-Traefix-*`, com os
+campos `chave=valor` separados: `traefix.timing.tcp_rtt_us`), `client` (navegador ou programa lido do
+`User-Agent`), `score` e `rule` (cada regra da pontuação), `session` (com o cookie) e `env`. As chaves são as
+mesmas nos dois formatos, e quebras de linha num valor viram `\n`.
+
+```Bash
+URL=https://infopage.traefix.tmsoft.com.br
+
+# Página em texto, como o whoami
+curl -s $URL/
+
+# Todos os parâmetros, um por linha
+curl -s $URL/info.md
+
+# Os mesmos parâmetros em JSON; um campo com jq
+curl -s $URL/info.json | jq -r '.params["traefix.ja4"]'
+curl -s $URL/info.json | jq '.params | with_entries(select(.key | startswith("traefix.tls.")))'
+
+# JSON do whoami com a pontuação
+curl -s $URL/api | jq '.score.passive'
+
+# Forçar HTTP/1.1, HTTP/2 ou HTTP/3 e comparar o que o Traefix mediu
+curl -s --http1.1 $URL/info.md | grep -E 'traefix\.(proto|ja4|alpn):'
+curl -s --http2   $URL/info.md | grep -E 'traefix\.(proto|ja4|h2):'
+curl -s --http3-only $URL/info.md | grep -E 'traefix\.(proto|ja4):'
+
+# Página HTML, como um navegador a pediria
+curl -s -H 'Accept: text/html' $URL/ | head
+
+# Linha do tempo da sessão: a navegação cria o cookie, o /api/session o lê
+curl -s -c /tmp/ip.cookies -H 'Accept: text/html' $URL/ >/dev/null
+curl -s -b /tmp/ip.cookies $URL/info.md >/dev/null
+curl -s -b /tmp/ip.cookies $URL/api/session | jq '.requests[] | {n, path, proto, timing}'
+
+# Banda, vazão e saúde
+curl -s -o /dev/null -w '%{size_download} bytes em %{time_total}s\n' "$URL/data?size=10&unit=MB"
+curl -s $URL/bench
+curl -s -o /dev/null -w '%{http_code}\n' $URL/health
+```
+
+Trocar o `User-Agent` mostra como a pontuação reage quando o programa **diz** ser outro cliente: o TLS,
+o HTTP/2 e o TCP continuam sendo os do curl, e as regras apontam a contradição.
+
+```Bash
+UA_CHROME='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+UA_IPHONE='Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'
+UA_GOOGLEBOT='Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'
+
+# curl dizendo ser o Chrome no Windows: navegador declarado, TLS de curl
+curl -s -A "$UA_CHROME" $URL/info.md | grep -E '^- (client|score)\.'
+
+# Só as regras que contradizem a declaração
+curl -s -A "$UA_CHROME" $URL/info.json \
+  | jq -r '.params | to_entries[] | select(.key | test("^rule\\..*\\.state$")) | select(.value == "contradicao") | .key'
+
+# Um iPhone que chega com TTL e TCP de outro sistema
+curl -s -A "$UA_IPHONE" $URL/info.json | jq '.params | {os: ."client.os", role: ."score.role", r: ."score.r", band: ."score.band"}'
+
+# Googlebot de um endereço que não é do Google: robô não verificado
+curl -s -A "$UA_GOOGLEBOT" $URL/info.md | grep -E 'score\.(role|r|band):'
+
+# Versão em texto, com a pontuação e as regras que pesaram
+curl -s -A "$UA_CHROME" $URL/ | grep '^Automation-'
+
+# Sem User-Agent nenhum
+curl -s -H 'User-Agent:' $URL/info.md | grep -E 'header\.User-Agent|score\.role'
+```
+
+Para um teste automatizado, o `/info.json` dispensa interpretar texto: cada parâmetro é uma chave de
+`params`, com o valor sempre como texto (`"score.r": "88"`), e `sections` diz quais seções vieram. O
+formato tem versão (`infopage.version: infopage.info/v1`), que muda quando uma chave muda de nome.
+
+Documentação: [infopage/README.md](infopage/README.md), [infopage/SPEC.md](infopage/SPEC.md) e a
+pontuação em [infopage/SCORE.md](infopage/SCORE.md).
+
 ## 14 – Métricas
 
 Todas as métricas do Traefix saem nos mesmos backends do Traefik (Prometheus, Datadog, StatsD,

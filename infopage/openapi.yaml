@@ -90,6 +90,62 @@ paths:
             application/json:
               schema:
                 type: object
+  /info.md:
+    get:
+      operationId: infoMarkdown
+      tags:
+        - info
+      summary: Every parameter of the request as Markdown, one per line
+      description: >-
+        Lists, one `- key: value` line per parameter under a `## section` heading, everything infopage knows about
+        the request: server, request line, query, cookies (names only), direct TLS, every header, the client header
+        order, each Traefix header with its `key=value` fields split, the client read from the User-Agent, the
+        passive score with every rule, the earlier requests of the session cookie and, with `env=true`, the
+        environment. Line breaks in a value are written as `\n`. Same keys as `/info.json`.
+      parameters:
+        - $ref: '#/components/parameters/Env'
+      responses:
+        '200':
+          description: Parameters of the request.
+          content:
+            text/markdown:
+              schema:
+                type: string
+              example: |
+                # Infopage
+
+                ## request
+
+                - request.method: GET
+                - request.path: /info.md
+  /info.json:
+    get:
+      operationId: infoJSON
+      tags:
+        - info
+      summary: Every parameter of the request as a flat JSON object
+      description: The parameters of `/info.md`, as an object of strings, with the sections in order.
+      parameters:
+        - $ref: '#/components/parameters/Env'
+      responses:
+        '200':
+          description: Parameters of the request.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version:
+                    type: string
+                    example: infopage.info/v1
+                  sections:
+                    type: array
+                    items:
+                      type: string
+                  params:
+                    type: object
+                    additionalProperties:
+                      type: string
   /bench:
     get:
       operationId: bench

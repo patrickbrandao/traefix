@@ -106,6 +106,8 @@ func main() {
 	mux.Handle("/bench", handle(benchHandler, verbose))
 	mux.Handle("/api", handle(apiHandler, verbose))
 	mux.Handle("/api/session", handle(sessionHandler, verbose))
+	mux.Handle("/info.md", handle(infoMarkdownHandler, verbose))
+	mux.Handle("/info.json", handle(infoJSONHandler, verbose))
 	mux.Handle("/health", handle(healthHandler, verbose))
 	mux.Handle("/openapi.yaml", handle(openAPIHandler, verbose))
 	mux.Handle("/assets/", handle(assetsHandler(), verbose))

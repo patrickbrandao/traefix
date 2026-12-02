@@ -24,6 +24,8 @@ gRPC). Acrescenta:
 | `/assets/*` | `app.js` e `style.css` embutidos no binário (`static/`, `go:embed`). Sem listagem de diretório. |
 | `/api` | JSON do whoami com os campos novos `proto`, `prefix`, `time` (RFC 3339 UTC) e `score` (pontuação passiva). |
 | `/api/session` | Requisições da sessão do cookie `infopage_sid` (veja "Requisições da sessão"), em JSON: número, horário, método, caminho, `Sec-Fetch-Dest`, status, protocolo, ID da conexão, `accepted`, `req_seq`, transporte e o `X-Traefix-Timing`. Nunca devolve o identificador da sessão. `no-store`. |
+| `/info.md` | Todos os parâmetros da requisição em Markdown, uma linha `- chave: valor` por parâmetro sob `## seção`: `infopage`, `server`, `request` (com `query.*` e os nomes dos cookies), `tls` (só com TLS no próprio infopage), `header`, `header_order` (do `<prefixo>Header-Order`), `traefix` (cada cabeçalho com o prefixo, em minúsculas, e os campos `chave=valor` separados: `traefix.timing.tcp_rtt_us`), `client`, `score`, `rule` (cada regra da pontuação), `session` (com o cookie) e `env` (só com `env=true`). Quebras de linha viram `\n`. Formato `infopage.info/v1`; código em `info.go`. |
+| `/info.json` | Os mesmos parâmetros, em `{version, sections, params}`, com `params` plano (`"traefix.tls.ver": "1.3"`). |
 | texto (curl) | Acrescenta `Automation-Score`, `Automation-Known-TLS` e uma linha `Automation-Rule` por regra com pontos. |
 
 - A página recebe os dados da **própria requisição de navegação**, embutidos no HTML como JSON

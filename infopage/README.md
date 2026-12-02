@@ -33,6 +33,14 @@ Returns the infopage information (and some extra information) as JSON.
 
 The optional `env` query parameter can be set to `true` to add the environment variables to the response.
 
+#### `/info.md[?env=true]` and `/info.json[?env=true]`
+
+Every parameter infopage knows about the request, for automated tests: server, request line, query, cookie names,
+direct TLS, every header, the client header order, each Traefix header with its `key=value` fields split, the client
+read from the User-Agent, the automation score with each rule, the session and, with `env=true`, the environment.
+`/info.md` writes one `- key: value` line per parameter under `## section` headings; `/info.json` returns the same
+keys in `{"version", "sections", "params"}`, with `params` as a flat object of strings.
+
 #### `/api/session`
 
 Returns, as JSON, the requests the server received with the session cookie (`infopage_sid`, set on the first page
