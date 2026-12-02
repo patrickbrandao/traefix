@@ -437,3 +437,48 @@ func TestForwardAuthFailOpen_stripsFailOpenHeaderOnSuccess(t *testing.T) {
 	assert.Empty(t, seen.Get("X-Auth-FailOpen"))
 	assert.Equal(t, "alice", seen.Get("X-User"))
 }
+
+type testServiceBuilder struct {
+	handler http.Handler
+}
+
+func (b testServiceBuilder) BuildHTTP(_ context.Context, _ string) (http.Handler, error) {
+	return b.handler, nil
+}
+
+func TestForwardAuthFailOpen_serviceClientCanceledDoesNotFailOpen(t *testing.T) {
+	counter := useFailOpenCounter(t)
+
+	nextCalled := false
+	next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		nextCalled = true
+		rw.WriteHeader(http.StatusOK)
+	})
+
+	serviceHandler := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		<-req.Context().Done()
+		rw.WriteHeader(499)
+	})
+
+	cfg := dynamic.ForwardAuth{
+		Service: "auth-svc",
+		Timeout: ptypes.Duration(2 * time.Second),
+		FailOpen: &dynamic.ForwardAuthFailOpen{
+			DenyRequiresResponseHeader: "X-Verdict",
+		},
+	}
+
+	h, err := NewForward(t.Context(), next, cfg, testServiceBuilder{handler: serviceHandler}, "auth")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/path", nil).WithContext(ctx)
+	cancel()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	assert.False(t, nextCalled)
+	assert.Equal(t, 499, rec.Code)
+	assert.Zero(t, counter.get("middleware,auth,reason,http_4xx"))
+}

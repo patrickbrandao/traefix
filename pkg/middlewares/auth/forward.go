@@ -610,6 +610,10 @@ func (fa *forwardAuth) doForward(forwardReq *http.Request) (*http.Response, erro
 	recorder := newAuthResponseRecorder(fa.maxResponseBodySize)
 	fa.serviceHandler.ServeHTTP(recorder, forwardReq)
 
+	if errors.Is(forwardReq.Context().Err(), context.Canceled) {
+		return nil, context.Canceled
+	}
+
 	return recorder.result(forwardReq), nil
 }
 
