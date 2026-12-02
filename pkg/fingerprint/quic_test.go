@@ -3,6 +3,7 @@ package fingerprint
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -148,4 +149,21 @@ func TestH2Parser_pseudoNamesLimit(t *testing.T) {
 
 	assert.Len(t, p.cur.PseudoNames, maxH2Fields)
 	assert.True(t, p.cur.Truncated)
+}
+
+func TestQUIC_observeInitialIgnoresForgedDatagrams(t *testing.T) {
+	ep, err := NewEntryPoint(t.Context(), "quic", &static.Fingerprint{
+		HeaderPrefix: "X-Traefix-",
+		QUICInitial:  true,
+	}, nil, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { ep.Close(context.Background()) })
+
+	for i := range maxQUICPending + 100 {
+		ep.observeInitial(fmt.Sprintf("192.0.2.1:%d", i), []byte{0x80})
+	}
+
+	ep.quic.mu.Lock()
+	assert.Empty(t, ep.quic.byKey)
+	ep.quic.mu.Unlock()
 }

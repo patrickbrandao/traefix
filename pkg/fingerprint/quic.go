@@ -209,32 +209,39 @@ func (c *initialConn) ReadFrom(p []byte) (int, net.Addr, error) {
 }
 
 func (e *EntryPoint) observeInitial(key string, datagram []byte) {
+	pkt, _, err := parseQUICLongHeader(datagram)
+	if err != nil || !pkt.initial {
+		return
+	}
+
+	_, frames, first, decErr := decryptQUICInitials(datagram)
+	if first == nil && (decErr != nil || len(frames) == 0) {
+		return
+	}
+
 	e.quic.mu.Lock()
 	defer e.quic.mu.Unlock()
 
-	h := e.quic.get(key, true)
+	h := e.quic.get(key, first != nil)
 	if h == nil || h.raw != nil || h.truncated {
 		return
 	}
 
 	h.initial.packets++
 	if h.initial.size == 0 {
-		if pkt, _, err := parseQUICLongHeader(datagram); err == nil && pkt.initial {
-			h.initial.version = pkt.version
-			h.initial.size = len(datagram)
-			h.initial.firstAt = time.Now()
-			h.initial.dcidLen, h.initial.scidLen = len(pkt.dcid), pkt.scidLen
-			h.initial.tokenLen = pkt.tokenLen
-		}
+		h.initial.version = pkt.version
+		h.initial.size = len(datagram)
+		h.initial.firstAt = time.Now()
+		h.initial.dcidLen, h.initial.scidLen = len(pkt.dcid), pkt.scidLen
+		h.initial.tokenLen = pkt.tokenLen
 	}
 
-	_, frames, first, err := decryptQUICInitials(datagram)
 	if first != nil && !h.initial.decrypted {
 		h.initial.decrypted = true
 		h.initial.reserved, h.initial.pnLen, h.initial.pn = first.reserved, first.pnLen, first.pn
 		h.initial.frames = first.frames
 	}
-	if err != nil || len(frames) == 0 {
+	if decErr != nil || len(frames) == 0 {
 		return
 	}
 
