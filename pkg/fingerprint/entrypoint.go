@@ -48,8 +48,11 @@ type EntryPoint struct {
 	prefix  string
 	headers headerNames
 
-	captureCfg       Config
-	rawBytes         bool
+	captureCfg Config
+	rawBytes   bool
+	// quicInitial tells whether the Initial packets of QUIC are read: for the export of the raw bytes, or for
+	// the headers alone.
+	quicInitial      bool
 	http3HeaderOrder bool
 	tcp              bool
 	headerDetail     headerDetail
@@ -84,6 +87,7 @@ func NewEntryPoint(ctx context.Context, name string, cfg *static.Fingerprint, h2
 		truncatedCounter: registry.FingerprintCaptureTruncatedCounter(),
 		pending:          make(map[string]*connInfo),
 		http3HeaderOrder: cfg.HTTP3HeaderOrder,
+		quicInitial:      cfg.QUICInitial,
 		tcp:              cfg.TCP,
 	}
 	switch cfg.HeaderDetail {
@@ -149,6 +153,7 @@ func NewEntryPoint(ctx context.Context, name string, cfg *static.Fingerprint, h2
 		}
 
 		e.rawBytes = cfg.Export.RawBytes
+		e.quicInitial = e.quicInitial || e.rawBytes
 		e.captureCfg.fields = newFieldMatcher(cfg.Export.Fields, cfg.Export.AllowSensitiveFields)
 		if sensitive := e.captureCfg.fields.sensitive(); cfg.Export.AllowSensitiveFields && len(sensitive) > 0 {
 			log.Ctx(ctx).Warn().Strs("fields", sensitive).

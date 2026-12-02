@@ -145,9 +145,9 @@ func clientHelloFromInfo(info *tls.ClientHelloInfo) *ClientHello {
 }
 
 // WrapPacketConn returns a packet connection recording the ClientHello bytes of the Initial packets, when the
-// export carries the raw bytes.
+// export carries the raw bytes or the quicInitial option is set.
 func (e *EntryPoint) WrapPacketConn(c net.PacketConn) net.PacketConn {
-	if !e.rawBytes {
+	if !e.quicInitial {
 		return c
 	}
 	if udp, ok := c.(*net.UDPConn); ok {

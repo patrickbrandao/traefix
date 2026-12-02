@@ -458,7 +458,7 @@ func TestFingerprintEntryPoint_routers(t *testing.T) {
 		ForwardedHeaders: &static.ForwardedHeaders{},
 		HTTP2:            &static.HTTP2Config{},
 		HTTP3:            &static.HTTP3Config{},
-		Fingerprint:      &static.Fingerprint{HeaderPrefix: "X-Edge-"},
+		Fingerprint:      &static.Fingerprint{HeaderPrefix: "X-Edge-", QUICInitial: true},
 	}
 
 	entryPoint, err := NewTCPEntryPoint(t.Context(), "websecure", config, nil, nil)
@@ -569,6 +569,9 @@ func TestFingerprintEntryPoint_routers(t *testing.T) {
 		if runtime.GOOS == "linux" {
 			assert.Contains(t, got["X-Edge-Transport"], ",ipopt=0,")
 		}
+		// With quicInitial, the first Initial is read without an export.
+		assert.Regexp(t, `,quic_ver=1,initial_size=\d+,dcid_len=\d+,scid_len=\d+,initial_pkts=\d+,udp_len=\d+,token_len=0,pn_len=\d,pn=0,initial_rsv=0,initial_frames=[a-z-]*crypto[a-z-]*,`, got["X-Edge-Transport"])
+		assert.Regexp(t, `(^|,)tp=[a-z0-9_:-]+`, got["X-Edge-H3"])
 		// The TTL of QUIC comes from the first Initial, as the QUIC library reports it.
 		assert.Regexp(t, `^\d+$`, got["X-Edge-Ttl"])
 		assert.NotEmpty(t, got["X-Edge-Server-Port"])

@@ -19,7 +19,7 @@ diff a.md b.md
 |---|---|
 | `present` | O cliente enviou o item, ou ligou o bit. O valor vem em seguida quando é estável. |
 | `absent` | O cliente não enviou o item, ou deixou o bit desligado. |
-| `not_collected` | O Traefix não informou o item nesta conexão: opção desligada (`fingerprint.tcp`, `export.rawBytes`, `headerDetail`), Traefix antigo, cabeçalho cortado pelo tamanho, ou algo que nenhuma interface de socket entrega. |
+| `not_collected` | O Traefix não informou o item nesta conexão: opção desligada (`fingerprint.tcp`, `fingerprint.quicInitial`, `headerDetail`), Traefix antigo, cabeçalho cortado pelo tamanho, ou algo que nenhuma interface de socket entrega. |
 | `not_applicable` | Item de outro protocolo: campo IPv6 num pacote IPv4, TCP numa conexão QUIC. |
 
 Uma linha nunca traz valor que muda de uma conexão para outra do mesmo cliente (portas, números de
@@ -65,7 +65,7 @@ da IANA). Cada código de um registro tem a sua linha; um código fora do regist
 | `ip4.ihl`, `ip4.options`, `ip4.option.*` e `ip6.flow_label` em HTTP/3 com o Traefix fora do Linux | Vêm de `IP_RECVOPTS` e `IPV6_FLOWINFO`, que só o Linux entrega a um socket UDP. No Linux saem como `present`/`absent`. As opções IPv4 chegam depois de o kernel tratá-las: um Record Route já traz o endereço do servidor. |
 | `ip6.extension.*` em HTTP/3, fora Hop-by-Hop (0), Routing (43) e Destination Options (60) | Só esses três têm mensagem de controle (`IPV6_RECVHOPOPTS`, `IPV6_RECVRTHDR`, `IPV6_RECVDSTOPTS`, no Linux, macOS e FreeBSD). O kernel remonta os fragmentos antes do socket, e ESP, AH e os demais não chegam a ele. `ip6.extension_headers` `absent` em HTTP/3 quer dizer "nenhum desses três". |
 | Tudo de `tcp.*` e o IP completo sem `fingerprint.tcp` | Vêm do SYN salvo pelo kernel (`TCP_SAVE_SYN`), só no Linux. |
-| `quic.packet_number_length`, `first_packet_number`, `reserved_bits`, `initial_frames`, `token`, `transport_parameter.*` sem `export.rawBytes` | Exigem ler e decifrar o Initial. |
+| `quic.packet_number_length`, `first_packet_number`, `reserved_bits`, `initial_frames`, `token`, `transport_parameter.*` sem `fingerprint.quicInitial` (ou `export.rawBytes`) | Exigem ler e decifrar o Initial. |
 | Conteúdo das extensões TLS raras (`use_srtp`, `certificate_authorities`, `cookie`, `tls_flags`…) | O manifesto dá presença e `len=`; os bytes estão no `X-Traefix-Client-Hello` com `headerDetail: raw`. |
 | Pacotes depois do SYN (janela e flags de cada ACK, retransmissões por pacote) | O Traefix não captura pacotes; do resto da conexão só o `TCP_INFO`. |
 | SYN de fragmento IPv6 que não é o primeiro, ou com ESP | Sem o cabeçalho TCP legível, a conexão fica sem a visão TCP. |

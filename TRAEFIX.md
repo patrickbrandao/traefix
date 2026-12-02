@@ -87,8 +87,8 @@ Especificação: `tmp/report-waf-features.md` (fases 0 a 4). Implementado até a
   `failOpen`), também lido como `plugin.coraza` quando nenhum plugin com esse nome está
   declarado; Coraza 3.8.1 e CRS 4.25.0 compilados no binário; métricas `traefik_waf_*`.
   QUIC: JA3/JA4 `q…` pelo ClientHello do handshake, ClientHello cru e transport parameters
-  decifrando o Initial (com `rawBytes`), ordem dos cabeçalhos h3 e SETTINGS pelo qlog
-  (`http3HeaderOrder`). Código em `pkg/middlewares/coraza/` e `pkg/fingerprint/quic*.go`.
+  decifrando o Initial (com `rawBytes`, ou com `fingerprint.quicInitial` quando não há exportação), ordem dos
+  cabeçalhos h3 e SETTINGS pelo qlog (`http3HeaderOrder`). Código em `pkg/middlewares/coraza/` e `pkg/fingerprint/quic*.go`.
 - **Pedidos do finger-sniffer** (fase 5): `sender` e `traefik version` com `fork-point-<n>-g<sha>`,
   rótulos OCI e `NOTICE`; cabeçalho `<prefixo>Alpn`; `tls.ja3n`, `tls.ja4r`, `tls.ja4o` e
   `http2.headersPriority`; JSON Schema do lote

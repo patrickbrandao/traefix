@@ -31,7 +31,7 @@ The names below use the default `X-Traefix-` prefix, set by `headerPrefix`.
 | UDP view: the `ipopt`, `ip_opts_hex`, `flow_label` keys of `Transport` (Linux), `ip6_ext`, `ip6_ext_hex` (Linux, macOS or FreeBSD) | `fingerprint` | — | — | ✔ |
 | Detail headers, `Timing` | `headerDetail: full` (default) or `raw` | ✔ | ✔ | ✔ |
 | Kernel arrival times in `Timing` (`src=kernel`) | `fingerprint.tcp`, Linux | ✔ | ✔ | — |
-| QUIC Initial data, transport parameters | `export.rawBytes` | — | — | ✔ |
+| QUIC Initial data, transport parameters | `quicInitial` or `export.rawBytes` | — | — | ✔ |
 | Raw SYN and ClientHello | `headerDetail: raw` | ✔ | ✔ | ✔ (ClientHello with `rawBytes`) |
 
 ## Headers
