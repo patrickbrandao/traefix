@@ -459,6 +459,10 @@ func (s *RedisStore) sync(resolverName string) (bool, error) {
 		return changed, s.result(err)
 	}
 
+	if err := s.syncAccount(resolverName); err != nil {
+		return changed, s.result(err)
+	}
+
 	if conflict {
 		// The server refused an older certificate: the one it has was written after the read.
 		again, err := s.load(resolverName)
@@ -466,6 +470,27 @@ func (s *RedisStore) sync(resolverName string) (bool, error) {
 	}
 
 	return changed, s.result(nil)
+}
+
+// syncAccount restores the local ACME account to the server when the server has none.
+func (s *RedisStore) syncAccount(resolverName string) error {
+	s.mu.Lock()
+	account := s.resolver(resolverName).account
+	s.mu.Unlock()
+	if account == nil {
+		return nil
+	}
+
+	//nolint:musttag // Account keeps the untagged encoding it has in the storage file.
+	data, err := json.Marshal(account)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), redisStoreTimeout)
+	defer cancel()
+
+	return s.cluster.Client().SetNX(ctx, s.key(resolverName, "account"), data, 0).Err()
 }
 
 // result records whether the server answered, which Ready reports.

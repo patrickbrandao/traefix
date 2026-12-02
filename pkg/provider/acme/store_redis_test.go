@@ -567,3 +567,30 @@ func TestRedisStore_flushRetriesFailedTcertsExport(t *testing.T) {
 	assert.Empty(t, store.resolver("le").tcertsDirty)
 	store.mu.Unlock()
 }
+
+func TestRedisStore_syncRestoresOfferedAccount(t *testing.T) {
+	server := miniredis.RunT(t)
+	store := newTestRedisStore(t, server, "srv1")
+
+	account := &Account{Email: "ops@example.com", PrivateKey: []byte("key")}
+
+	store.Offer("le", account, nil)
+
+	// Simulate Redis data loss (flush/restart without persistence).
+	server.FlushAll()
+	assert.False(t, server.Exists(store.key("le", "account")))
+
+	_, err := store.sync("le")
+	require.NoError(t, err)
+	assert.True(t, server.Exists(store.key("le", "account")))
+
+	// A second instance offering a different account must not overwrite the existing one.
+	other := newTestRedisStore(t, server, "srv2")
+	other.Offer("le", &Account{Email: "other@example.com", PrivateKey: []byte("other")}, nil)
+	_, err = other.sync("le")
+	require.NoError(t, err)
+
+	got, err := other.GetAccount("le")
+	require.NoError(t, err)
+	assert.Equal(t, account, got)
+}
