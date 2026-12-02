@@ -250,6 +250,10 @@ func (m *Mesh) connected(entry *peerEntry, address string, theirs hello) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if _, ok := m.entries[entry]; !ok {
+		return context.Canceled
+	}
+
 	if theirs.NodeID == m.member.NodeID() {
 		if theirs.Instance != m.member.Instance() {
 			return errSameNodeID
@@ -480,7 +484,13 @@ func (m *Mesh) forgetLost() {
 	now := m.now()
 	retention := time.Duration(m.conf.PeerRetention)
 
-	var forgotten []*peerEntry
+	type forgottenEntry struct {
+		nodeID    string
+		addresses []string
+		cancel    context.CancelFunc
+	}
+
+	var forgotten []forgottenEntry
 
 	m.mu.Lock()
 	for entry := range m.entries {
@@ -498,7 +508,11 @@ func (m *Mesh) forgetLost() {
 		}
 
 		m.removeEntryLocked(entry)
-		forgotten = append(forgotten, entry)
+		forgotten = append(forgotten, forgottenEntry{
+			nodeID:    entry.nodeID,
+			addresses: slices.Clone(entry.addresses),
+			cancel:    entry.cancel,
+		})
 	}
 	m.mu.Unlock()
 

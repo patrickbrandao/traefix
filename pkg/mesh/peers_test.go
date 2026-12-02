@@ -376,3 +376,26 @@ func TestMesh_exchangePeerCapAndAddressPreservation(t *testing.T) {
 	second.mesh.mu.Unlock()
 	assert.LessOrEqual(t, total, maxExchangedPeers)
 }
+
+func TestMesh_connectedAfterForgetLostReturnsCanceled(t *testing.T) {
+	node := newTestNode(t, "srv1", testToken, nil)
+
+	node.mesh.learn(sourceDNS, "", []string{"198.51.100.55:7443"})
+
+	node.mesh.mu.Lock()
+	entry := node.mesh.byAddress["198.51.100.55:7443"]
+	node.mesh.mu.Unlock()
+	require.NotNil(t, entry)
+
+	// Advance past peerRetention so forgetLost removes the pending entry.
+	node.advance(time.Duration(node.mesh.conf.PeerRetention) + time.Second)
+	node.mesh.forgetLost()
+
+	err := node.mesh.connected(entry, "198.51.100.55:7443", hello{NodeID: "srv9", Instance: "inst-9", Advertise: []string{"198.51.100.55:7443"}})
+	require.ErrorIs(t, err, context.Canceled)
+
+	node.mesh.mu.Lock()
+	_, zombie := node.mesh.byNode["srv9"]
+	node.mesh.mu.Unlock()
+	assert.False(t, zombie)
+}
