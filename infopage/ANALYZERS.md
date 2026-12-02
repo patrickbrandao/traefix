@@ -26,12 +26,12 @@ Lê o `TCP_INFO` do servidor; não vê o SYN.
 | `raw_adv_mss` | `transport.mss_adv` | Dado do servidor. |
 | `mtu_path`, `tcp_mss_grade.mtu_implied` | `transport.mtu_est`, `derived.mtu.estimate` | MSS do SYN + 40 (IPv4) ou + 60 (IPv6). |
 | `tcp_mss_grade.percent`, `.label` | `derived.mtu.grade`, `derived.mtu.class`, `derived.mtu.reading` | Régua de [CRITERIA.md](CRITERIA.md). |
-| `mtu_expected`, `mtu_gap` | `derived.mtu.gap` | Diferença para 1500. |
+| `mtu_expected`, `mtu_gap` | `derived.mtu.expected`, `derived.mtu.gap` | Referência de 1500 e diferença para ela. |
 | `mtu_server` | `derived.mtu.server` | **Erro do site**: responde 1488 (`advmss` + 40) para uma interface de 1500; faltam os 12 bytes dos timestamps, que ele soma no `mtu_path`. |
 | `path_mtu_pmtud` | `transport.pmtu`, `derived.mtu.server_route` | MTU da rota do servidor ao cliente, não o do cliente. |
 | `opt_timestamps`, `opt_sack`, `opt_wscale`, `opt_ecn` | `transport.opt_ts`, `opt_sack`, `opt_wscale`, `opt_ecn` | Negociadas; as oferecidas são `syn_ts`, `syn_sack`, `syn_wscale`, `syn_ecn`. |
 | `client_wscale`, `server_wscale` | `transport.wscale_snd`, `transport.wscale_rcv` | |
-| `client_rwin_max` | `derived.tcp.rwin_max` | 65535 × 2^escala: teto teórico. |
+| `client_rwin_max` | `derived.tcp.rwin_max`, `derived.tcp.wscale_factor` | 65535 × 2^escala: teto teórico e fator multiplicador. |
 | `bdp_mbps` | `derived.tcp.rwin_ceiling_mbps` | **Erro do site**: o nome diz BDP, o valor é `rwin_max` × 8 ÷ RTT, um teto que nenhuma conexão alcança sozinha. |
 | `rtt_us`, `rtt_ms` | `transport.rtt_us`, `derived.rtt.smoothed_ms` | RTT suavizado; o do caminho é `derived.rtt.path_us` (mínimo ou handshake). |
 | `rttvar_us`, `rttvar_ms` | `transport.rttvar_us`, `derived.rtt.var_ms` | Não é jitter: o kernel o inicia em RTT/2. |
@@ -50,7 +50,7 @@ Captura o SYN e o compara com uma base de sistemas.
 | Parâmetro | Aqui | Observação |
 |---|---|---|
 | `src_ip`, `src_port`, `dst_ip`, `dst_port` | `X-Traefix-Src-Ip`, `-Src-Port`, `-Server-Ip`, `-Dst-Port` | |
-| `ip_version`, `ip_protocol` | `transport.ipv`, `derived.ip.protocol` | |
+| `ip_version`, `ip_protocol` | `transport.ipv`, `derived.ip.protocol`, `derived.ip.protocol_name` | |
 | `ip_hdr_length` | `derived.ip.ihl`, `derived.ip.header_len` | De `transport.ipopt`. |
 | `ip_tos` | `transport.dscp`, `transport.ecn`, `derived.ip.tos` | |
 | `ip_total_length` | `transport.syn_len` | |
@@ -58,7 +58,7 @@ Captura o SYN e o compara com uma base de sistemas.
 | `ip_df`, `ip_mf`, `ip_rf`, `ip_off` | `transport.df`, `transport.ip_frag`, `derived.ip.df`, `.mf`, `.rf`, `.frag_offset` | **Erro do site**: `ip_off` 16384 é a palavra inteira (o bit DF), não o deslocamento, que é zero. |
 | `ip_ttl` | `X-Traefix-Ttl`, `transport.ttl`, `ttl_init`, `hops` | |
 | `ip_checksum` | `transport.ip_csum` | |
-| `ip_plen`, `ip_nxt` (IPv6) | `derived.ip.payload_len`, `derived.ip.next_header`, `transport.flow_label` | |
+| `ip_plen`, `ip_nxt` (IPv6) | `derived.ip.payload_len`, `derived.ip.next_header`, `derived.ip.next_header_name`, `transport.flow_label` | Com cabeçalhos de extensão (`ip6_ext`), `next_header` é o primeiro cabeçalho da cadeia. |
 | `tcp_flags` | `transport.syn_flags`, `derived.tcp.flags`, `derived.tcp.flags_names` | 194 = SYN, ECE, CWR. |
 | `tcp_seq`, `tcp_ack`, `tcp_urp`, `tcp_checksum` | `transport.syn_seq`, `syn_ack`, `syn_urg`, `syn_csum` | |
 | `tcp_off`, `tcp_header_length` | `transport.syn_hdr_len`, `derived.tcp.data_offset` | **Erro do site**: `tcp_header_length` 20 ao lado de `tcp_off` 11; o cabeçalho tem 44 bytes. |
@@ -82,9 +82,9 @@ Código em `pagpeter/TrackMe`, lido para conferir os formatos.
 | `supported_versions` | `tls-hello.versions`, `derived.tls.versions_names` | |
 | `key_share` | `tls-hello.key_shares`, `tls-hello.key_share_lens`, `derived.tls.key_shares_names` | A chave pública em si só no ClientHello cru (`X-Traefix-Client-Hello`, `headerDetail: raw`). |
 | `server_name` | `tls.sni` | |
-| `ec_point_formats`, `supported_groups`, `signature_algorithms` | `tls-hello.point_formats`, `groups`, `sigalgs`, `derived.tls.groups_names`, `derived.tls.sigalgs_names` | |
+| `ec_point_formats`, `supported_groups`, `signature_algorithms` | `tls-hello.point_formats`, `groups`, `sigalgs`, `derived.tls.point_formats_names`, `derived.tls.groups_names`, `derived.tls.sigalgs_names` | |
 | `application_layer_protocol_negotiation` | `tls-hello.alpn`, `X-Traefix-Alpn` | |
-| demais extensões | `tls-hello.psk_modes`, `cert_compress`, `record_limit`, `alps`, `sigalgs_cert`, `deleg_creds`, `status_req`, `ticket_len`, `padding`, `ech_ext` | |
+| demais extensões | `tls-hello.psk_modes`, `cert_compress`, `record_limit`, `alps`, `sigalgs_cert`, `deleg_creds`, `status_req`, `ticket_len`, `padding`, `max_frag`, `heartbeat`, `ech_ext` e nomes em `derived.tls.*` | |
 | `tls_version_record` | `tls-hello.legacy_ver`, `derived.tls.legacy_version_code` | **Erro do site**: é a versão do ClientHello (771), não a do record. A do record é `tls-hello.record_ver` (`0301`, 769 no curl). |
 | `tls_version_negotiated` | `tls.ver`, `derived.tls.version_code` | |
 | `ja3`, `ja3_hash` | `X-Traefix-Ja3-String`, `X-Traefix-Ja3` | Iguais. |
@@ -92,7 +92,8 @@ Código em `pagpeter/TrackMe`, lido para conferir os formatos.
 | `peetprint`, `peetprint_hash` | `derived.tls.peetprint`, `derived.tls.peetprint_hash` | Iguais, com as manias do original (modo PSK `0` quando ausente). |
 | `client_random`, `session_id` | `tls-hello.random`, `tls-hello.session_id`, `tls-hello.session_id_len` | Aleatórios por conexão. |
 | `http2.akamai_fingerprint`, `_hash` | `X-Traefix-H2`, `derived.h2.akamai_hash` | Iguais. |
-| `sent_frames[]` | `h2-detail.frames`, `h2-detail.first_stream`, `h2-detail.settings`, `window_update`, `priority`, `headers_priority`, `first_headers_flags`, `pseudo`, `derived.h2.settings_names`, `derived.h2.pseudo_names`, `header_order.*` | Os quadros até o primeiro `HEADERS`, com o tamanho. |
+| `sent_frames[]` | `h2-detail.frames`, `h2-detail.first_stream`, `h2-detail.settings`, `window_update`, `priority`, `headers_priority`, `first_headers_flags`, `pseudo`, `derived.h2.settings_names`, `derived.h2.pseudo_names`, `derived.h2.first_headers_flags_names`, `header_order.*` | Os quadros até o primeiro `HEADERS`, com o tamanho e as flags por nome. |
+| `http1.headers` (em HTTP/1.1) | `header_order.*`, `header.*` | Ordem original dos cabeçalhos em `X-Traefix-Header-Order`. |
 | `tcpip.ip.ttl`, `tcpip.tcp.window` | `transport.ttl`, `transport.wnd_snd`, `derived.tcp.window_raw` | De um pacote posterior ao SYN. `tcpip.tcp.seq`, `ack` e `checksum` desse pacote não existem aqui: o Traefix não captura pacotes. |
 | `tcp_syn.*` | `transport.syn_*`, `transport.df`, `transport.ipid` | `options_raw` é `syn_opts_hex`; `payload_len` é `syn_payload`. |
 | `tcpip.p0f` | `X-Traefix-P0f` | **Diferença do site**: escreve `48+?` e a janela literal de propósito; o p0f calcula a distância (`48+16`) e a janela como múltiplo do MSS, e é isso que o Traefix segue, conferido com o p0f 3.09b. |

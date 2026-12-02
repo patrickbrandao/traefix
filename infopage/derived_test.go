@@ -22,6 +22,8 @@ func newDerivedRequest(t *testing.T) *http.Request {
 	req.Header.Set("User-Agent", "curl/8.7.1")
 	req.Header.Set("X-Traefix-Src-Ip", "191.37.76.135")
 	req.Header.Set("X-Traefix-H2", "3:100;4:10485760;2:0|1048510465|0|m,s,a,p")
+	req.Header.Set("X-Traefix-H2-Detail", "settings=3:100;4:10485760;2:0,window_update=1048510465,priority=0,"+
+		"first_headers_flags=0x5,pseudo=m-s-a-p,frames=settings:18-window_update:4-headers:35,first_stream=1")
 	req.Header.Set("X-Traefix-Tls", "ver=1.3,cipher=TLS_CHACHA20_POLY1305_SHA256,group=X25519,alpn=h2")
 	req.Header.Set("X-Traefix-Tls-Hello", "record_ver=0301,legacy_ver=0303,session_id_len=32,comp=0,"+
 		"ciphers=1303-1302-1301-cca9-cca8-ccaa-c030-c02c-c028-c024-c014-c00a-009f-006b-0039-ff85-00c4-0088-0081-"+
@@ -54,19 +56,20 @@ func TestDerive(t *testing.T) {
 	}
 
 	want := map[string]string{
-		"ip.version":     "4",
-		"ip.is_ipv6":     txtFalse,
-		"ip.kind":        "public",
-		"ip.tos":         "0x0",
-		"ip.dscp_name":   "CS0",
-		"ip.ecn_name":    "Not-ECT", //nolint:misspell // The codepoint of RFC 3168.
-		"ip.protocol":    "6",
-		"ip.header_len":  "20",
-		"ip.ihl":         "5",
-		"ip.payload_len": "44",
-		"ip.rf":          txtFalse,
-		"ip.df":          "true",
-		"ip.mf":          txtFalse,
+		"ip.version":       "4",
+		"ip.is_ipv6":       txtFalse,
+		"ip.kind":          "public",
+		"ip.tos":           "0x0",
+		"ip.dscp_name":     "CS0",
+		"ip.ecn_name":      "Not-ECT", //nolint:misspell // The codepoint of RFC 3168.
+		"ip.protocol":      "6",
+		"ip.protocol_name": "TCP",
+		"ip.header_len":    "20",
+		"ip.ihl":           "5",
+		"ip.payload_len":   "44",
+		"ip.rf":            txtFalse,
+		"ip.df":            "true",
+		"ip.mf":            txtFalse,
 		// tcpip.incolumitas.com prints the whole flags word as ip_off (16384): the offset is zero.
 		"ip.frag_offset":  "0",
 		"tcp.flags":       "194",
@@ -78,14 +81,16 @@ func TestDerive(t *testing.T) {
 		"tcp.options":         "mss=1412,nop,ws=6,nop,nop,ts,sackOK,eol",
 		"tcp.options_padding": "1",
 		// client_rwin_max of tcp4.ispfocus.net.br.
-		"tcp.rwin_max":     "4194240",
-		"tcp.window_raw":   "1990",
-		"tcp.syn_time_est": "2026-12-02T17:34:36.668732919Z",
+		"tcp.wscale_factor": "64",
+		"tcp.rwin_max":      "4194240",
+		"tcp.window_raw":    "1990",
+		"tcp.syn_time_est":  "2026-12-02T17:34:36.668732919Z",
 		// mtu_path of tcp4.ispfocus.net.br; its label says "MTU 1440 ou 1480, timestamps OFF" with timestamps on.
 		"mtu.estimate": "1452",
 		"mtu.base":     "syn_mss",
 		"mtu.payload":  "1412",
 		"mtu.overhead": "40",
+		"mtu.expected": "1500",
 		"mtu.gap":      "-48",
 		"mtu.grade":    "72",
 		"mtu.class":    "info",
@@ -106,6 +111,8 @@ func TestDerive(t *testing.T) {
 		"tls.groups_names":        "x25519,secp256r1,secp384r1,secp521r1",
 		"tls.key_shares_names":    "x25519",
 		"tls.versions_names":      "TLS 1.3,TLS 1.2,TLS 1.1,TLS 1.0",
+		"tls.comp_names":          "null",
+		"tls.point_formats_names": "uncompressed",
 		"tls.exts_names": "supported_versions,key_share,server_name,ec_point_formats,supported_groups," +
 			"signature_algorithms,application_layer_protocol_negotiation",
 		"tls.sigalgs_names": "rsa_pss_rsae_sha512,rsa_pkcs1_sha512,ecdsa_secp521r1_sha512,rsa_pss_rsae_sha384," +
@@ -118,10 +125,11 @@ func TestDerive(t *testing.T) {
 			"49170-49160-22-10-255|0-10-11-13-16-43-51",
 		"tls.peetprint_hash": "0d6ceceb9e71ec096d2022ad0651e2f2",
 		// akamai_fingerprint_hash and the SETTINGS of tls.peet.ws.
-		"h2.akamai_hash":    "64a832f547be33249bf4d33e8a46c5dc",
-		"h2.settings_names": "MAX_CONCURRENT_STREAMS=100;INITIAL_WINDOW_SIZE=10485760;ENABLE_PUSH=0",
-		"h2.window_update":  "1048510465",
-		"h2.pseudo_names":   ":method,:scheme,:authority,:path",
+		"h2.akamai_hash":               "64a832f547be33249bf4d33e8a46c5dc",
+		"h2.settings_names":            "MAX_CONCURRENT_STREAMS=100;INITIAL_WINDOW_SIZE=10485760;ENABLE_PUSH=0",
+		"h2.window_update":             "1048510465",
+		"h2.pseudo_names":              ":method,:scheme,:authority,:path",
+		"h2.first_headers_flags_names": "END_STREAM,END_HEADERS",
 	}
 	for k, v := range want {
 		if got[k] != v {
@@ -256,6 +264,42 @@ func TestMTUGrade(t *testing.T) {
 	for mtu, want := range map[int]int{1300: 0, 1340: 0, 1400: 39, 1420: 51, 1480: 90, 1492: 95, 1500: 100, 9000: 100} {
 		if got := mtuGrade(mtu); got != want {
 			t.Errorf("mtuGrade(%d) = %d, want %d", mtu, got, want)
+		}
+	}
+}
+
+func TestDerive_ipv6AndExtensions(t *testing.T) {
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/info.md", http.NoBody)
+	req.Header.Set("X-Traefix-Src-Ip", "2804:14d::1")
+	req.Header.Set("X-Traefix-Transport", "proto=tcp,ipv=6,ip6_ext=0-60,syn_len=92")
+	req.Header.Set("X-Traefix-Tls-Hello", "psk_modes=0-1,sigalgs_cert=0403-0804,deleg_creds=0403,status_req=1,max_frag=4,heartbeat=1")
+	req.Header.Set("X-Traefix-H3", "settings=1:16384;6:65536;7:100;51:1;281:0")
+
+	derived, _ := derive(req, "X-Traefix-", &clientClaim{})
+	got := map[string]string{}
+	for _, d := range derived {
+		got[d.Key] = d.Value
+	}
+
+	want := map[string]string{
+		"ip.version":             "6",
+		"ip.is_ipv6":             "true",
+		"ip.kind":                "native",
+		"ip.header_len":          "40",
+		"ip.payload_len":         "52",
+		"ip.next_header":         "0",
+		"ip.next_header_name":    "hop_by_hop_options",
+		"tls.psk_modes_names":    "psk_ke,psk_dhe_ke",
+		"tls.sigalgs_cert_names": "ecdsa_secp256r1_sha256,rsa_pss_rsae_sha256",
+		"tls.deleg_creds_names":  "ecdsa_secp256r1_sha256",
+		"tls.status_req_name":    "ocsp",
+		"tls.max_frag_bytes":     "4096",
+		"tls.heartbeat_name":     "peer_allowed_to_send",
+		"h3.settings_names":      "QPACK_MAX_TABLE_CAPACITY=16384;MAX_FIELD_SECTION_SIZE=65536;QPACK_BLOCKED_STREAMS=100;H3_DATAGRAM=1;GREASE=0",
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
 		}
 	}
 }

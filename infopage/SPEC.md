@@ -162,13 +162,14 @@ páginas que o infopage não repete estão em [ANALYZERS.md](ANALYZERS.md).
 
 | Grupo | Chaves | De onde |
 |---|---|---|
-| `derived.ip.*` | `version`, `is_ipv6`, `kind`, `tos`, `dscp_name`, `ecn_name`, `protocol`, `header_len`, `ihl`, `payload_len`, `next_header`, `rf`, `df`, `mf`, `frag_offset` | `Src-Ip`; `dscp`, `ecn`, `ipopt`, `ip_frag`, `syn_len` do `Transport` |
-| `derived.tcp.*` | `flags`, `flags_names`, `data_offset`, `options_len`, `options`, `options_padding`, `rwin_max`, `rwin_ceiling_mbps`, `win_mss_multiple`, `window_raw`, `syn_time_est` | `syn_flags`, `syn_hdr_len`, `syn_opts_hex`, `syn_win`, `syn_wscale`, `syn_mss`, `wnd_snd`, `wscale_snd`, `accepted`, `rtt_syn_us` |
-| `derived.mtu.*` | `estimate`, `base`, `payload`, `overhead`, `gap`, `grade`, `class`, `reading`, `server`, `server_route` | `syn_mss` ou `max_udp_payload` do `H3`; `mss_adv`, `opt_ts`, `pmtu` |
+| `derived.ip.*` | `version`, `is_ipv6`, `kind`, `tos`, `dscp_name`, `ecn_name`, `protocol`, `protocol_name`, `header_len`, `ihl`, `payload_len`, `next_header`, `next_header_name`, `rf`, `df`, `mf`, `frag_offset` | `Src-Ip`; `dscp`, `ecn`, `ipopt`, `ip_frag`, `ip6_ext`, `syn_len` do `Transport` |
+| `derived.tcp.*` | `flags`, `flags_names`, `data_offset`, `options_len`, `options`, `options_padding`, `wscale_factor`, `rwin_max`, `rwin_ceiling_mbps`, `win_mss_multiple`, `window_raw`, `syn_time_est` | `syn_flags`, `syn_hdr_len`, `syn_opts_hex`, `syn_win`, `syn_wscale`, `syn_mss`, `wnd_snd`, `wscale_snd`, `accepted`, `rtt_syn_us` |
+| `derived.mtu.*` | `estimate`, `base`, `payload`, `overhead`, `expected`, `gap`, `grade`, `class`, `reading`, `server`, `server_route` | `syn_mss` ou `max_udp_payload` do `H3`; `mss_adv`, `opt_ts`, `pmtu` |
 | `derived.rtt.*` | `path_us`, `path_ms`, `path_source`, `smoothed_ms`, `var_ms` | `rtt_min_us`, `tcp_rtt_us`, `rtt_syn_us`, `quic_min_rtt_us`, `quic_rtt_us`, `rtt_us`, `rttvar_us` |
 | `derived.os.*` | `ttl_family`, `tcp_stack`, `user_agent`, `mismatch` | `ttl_init`, `syn_win`, `syn_opts`, `User-Agent` |
-| `derived.tls.*` | `version_code`, `legacy_version_code`, `record_version_code`, `ciphers_names`, `exts_names`, `groups_names`, `key_shares_names`, `sigalgs_names`, `versions_names`, `cert_compress_names`, `peetprint`, `peetprint_hash` | `Tls`, `Tls-Hello` (nomes da IANA em `tlsnames.go`; valor sem nome fica `0xNNNN`) |
-| `derived.h2.*` | `akamai_hash`, `settings_names`, `window_update`, `pseudo_names` | `H2` |
+| `derived.tls.*` | `version_code`, `legacy_version_code`, `record_version_code`, `ciphers_names`, `exts_names`, `groups_names`, `key_shares_names`, `sigalgs_names`, `sigalgs_cert_names`, `deleg_creds_names`, `versions_names`, `comp_names`, `point_formats_names`, `psk_modes_names`, `cert_compress_names`, `status_req_name`, `max_frag_bytes`, `heartbeat_name`, `peetprint`, `peetprint_hash` | `Tls`, `Tls-Hello` (nomes da IANA em `tlsnames.go`; valor sem nome fica `0xNNNN`) |
+| `derived.h2.*` | `akamai_hash`, `settings_names`, `window_update`, `pseudo_names`, `first_headers_flags_names` | `H2`, `H2-Detail` |
+| `derived.h3.*` | `settings_names` | `H3` |
 | `analysis.<item>.*` | `latency`, `mtu`, `window_scale`, `sack`, `timestamps`, `ecn`, `tfo`, `hops`, `df`, `ip_options`, `ip_ecn`, `dscp`, `retrans` | Critérios de [CRITERIA.md](CRITERIA.md), os mesmos do cartão "Avaliação TCP/IP" |
 
 Uma chave só aparece quando o cabeçalho de origem veio: sem `fingerprint.tcp` não há `derived.tcp.*`.

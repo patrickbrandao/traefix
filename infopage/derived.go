@@ -303,7 +303,8 @@ func derive(r *http.Request, pfx string, c *clientClaim) (pairs, []finding) {
 	deriveRTT(&p, transport, timing)
 	deriveOS(&p, transport, c)
 	deriveTLS(&p, tlsKV, hello)
-	deriveH2(&p, tx("H2"))
+	deriveH2(&p, tx("H2"), kv(tx("H2-Detail")))
+	deriveH3(&p, h3)
 
 	return p, evaluate(transport, timing, mtu, hasMTU)
 }
@@ -333,17 +334,15 @@ func deriveIP(p *pairs, src string, t map[string]string) {
 	switch t["proto"] {
 	case protoTCP:
 		p.int("ip.protocol", 6)
+		p.add("ip.protocol_name", "TCP")
 	case protoUDP:
 		p.int("ip.protocol", 17)
+		p.add("ip.protocol_name", "UDP")
 	}
 
 	synLen, hasLen := atoi(t["syn_len"])
 	if t["ipv"] == "6" {
-		if hasLen {
-			p.int("ip.header_len", 40)
-			p.int("ip.payload_len", synLen-40)
-			p.int("ip.next_header", 6)
-		}
+		deriveIPv6(p, t, synLen, hasLen)
 		return
 	}
 	if opt, ok := atoi(t["ipopt"]); ok {
@@ -359,6 +358,51 @@ func deriveIP(p *pairs, src string, t map[string]string) {
 		p.bool("ip.mf", frag&0x2000 != 0)
 		p.int("ip.frag_offset", int(frag&0x1fff)*8)
 	}
+}
+
+func deriveIPv6(p *pairs, t map[string]string, synLen int, hasLen bool) {
+	if !hasLen && t["proto"] == "" {
+		return
+	}
+	p.int("ip.header_len", 40)
+	if hasLen {
+		p.int("ip.payload_len", synLen-40)
+	}
+	if nxt, ok := ipv6NextHeader(t); ok {
+		p.int("ip.next_header", nxt)
+		p.add("ip.next_header_name", ipv6NextHeaderName(nxt))
+	}
+}
+
+// ipv6NextHeader returns the Next Header field of the fixed IPv6 header: the first extension header when present,
+// or the transport protocol (6 for TCP, 17 for UDP).
+func ipv6NextHeader(t map[string]string) (int, bool) {
+	if ext := t["ip6_ext"]; ext != "" && ext != "none" {
+		first, _, _ := strings.Cut(ext, "-")
+		if v, ok := atoi(first); ok {
+			return v, true
+		}
+	}
+	switch t["proto"] {
+	case protoTCP:
+		return 6, true
+	case protoUDP:
+		return 17, true
+	}
+	return 0, false
+}
+
+func ipv6NextHeaderName(nxt int) string {
+	switch nxt {
+	case 6:
+		return "TCP"
+	case 17:
+		return "UDP"
+	}
+	if i := slices.IndexFunc(ipv6ExtensionHeaders, func(e regEntry) bool { return e.id == uint64(nxt) }); i >= 0 {
+		return ipv6ExtensionHeaders[i].name
+	}
+	return ""
 }
 
 func deriveTCP(p *pairs, t, timing map[string]string) {
@@ -390,10 +434,15 @@ func deriveTCP(p *pairs, t, timing map[string]string) {
 
 func deriveWindow(p *pairs, t, timing map[string]string) {
 	win, okW := atoi(t["syn_win"])
-	if okW && t["proto"] == protoTCP {
+	ws, okWS := atoi(t["syn_wscale"])
+	if !okWS && !okW {
+		ws, okWS = atoi(t["wscale_snd"])
+	}
+	if t["proto"] == protoTCP && (okW || okWS) {
 		// The window of a SYN is never scaled (RFC 7323 section 2.2): the scale applies from the next segment.
-		ws, _ := atoi(t["syn_wscale"])
-		rwin := 65535 << min(ws, 14)
+		shift := min(ws, 14)
+		rwin := 65535 << shift
+		p.int("tcp.wscale_factor", 1<<shift)
 		p.int("tcp.rwin_max", rwin)
 		if rtt := pathRTT(t, timing).us; rtt > 0 {
 			// A ceiling no connection reaches by itself: the real window comes from the autotuning of the
@@ -401,8 +450,10 @@ func deriveWindow(p *pairs, t, timing map[string]string) {
 			mbps := float64(rwin) * 8 / (float64(rtt) / 1e6) / 1e6
 			p.add("tcp.rwin_ceiling_mbps", strconv.FormatFloat(mbps, 'f', 1, 64))
 		}
-		if mss, ok := atoi(t["syn_mss"]); ok && mss > 0 && win%mss == 0 {
-			p.int("tcp.win_mss_multiple", win/mss)
+		if okW {
+			if mss, ok := atoi(t["syn_mss"]); ok && mss > 0 && win%mss == 0 {
+				p.int("tcp.win_mss_multiple", win/mss)
+			}
 		}
 	}
 	if wnd, ok := atoi(t["wnd_snd"]); ok {
@@ -419,6 +470,7 @@ func deriveMTU(p *pairs, t map[string]string, e mtuEstimate, ok bool) {
 		p.add("mtu.base", e.base)
 		p.int("mtu.payload", e.payload)
 		p.int("mtu.overhead", e.l4+e.ip)
+		p.int("mtu.expected", 1500)
 		p.int("mtu.gap", e.mtu-1500)
 		p.int("mtu.grade", grade)
 		p.add("mtu.class", mtuClass(grade))
@@ -534,6 +586,27 @@ func cipherName(v uint16) string {
 	return tls.CipherSuiteName(v)
 }
 
+var (
+	tlsCompNames        = map[int]string{0: "null", 1: "deflate", 64: "lzs"}
+	tlsPointFormatNames = map[int]string{0: "uncompressed", 1: "ansiX962_compressed_prime", 2: "ansiX962_compressed_char2"}
+	tlsPSKModeNames     = map[int]string{0: "psk_ke", 1: "psk_dhe_ke"}
+	tlsStatusReqNames   = map[int]string{1: "ocsp"}
+	tlsMaxFragBytes     = map[int]string{1: "512", 2: "1024", 3: "2048", 4: "4096"}
+	tlsHeartbeatNames   = map[int]string{1: "peer_allowed_to_send", 2: "peer_not_allowed_to_send"}
+)
+
+func namedDecList(s string, table map[int]string) string {
+	items := hexList(s)
+	for i, item := range items {
+		if v, ok := atoi(item); ok {
+			if n, known := table[v]; known {
+				items[i] = n
+			}
+		}
+	}
+	return strings.Join(items, ",")
+}
+
 func deriveTLS(p *pairs, tlsKV, hello map[string]string) {
 	if code, ok := tlsVersionCodes[tlsKV["ver"]]; ok {
 		p.int("tls.version_code", code)
@@ -552,13 +625,27 @@ func deriveTLS(p *pairs, tlsKV, hello map[string]string) {
 	p.add("tls.groups_names", namedList(hello["groups"], fromTable(tlsGroupNames)))
 	p.add("tls.key_shares_names", namedList(hello["key_shares"], fromTable(tlsGroupNames)))
 	p.add("tls.sigalgs_names", namedList(hello["sigalgs"], fromTable(tlsSigAlgNames)))
+	p.add("tls.sigalgs_cert_names", namedList(hello["sigalgs_cert"], fromTable(tlsSigAlgNames)))
+	p.add("tls.deleg_creds_names", namedList(hello["deleg_creds"], fromTable(tlsSigAlgNames)))
 	p.add("tls.versions_names", namedList(hello["versions"], func(v uint16) string {
 		if n := tls.VersionName(v); !strings.HasPrefix(n, "0x") {
 			return n
 		}
 		return hexName(v)
 	}))
+	p.add("tls.comp_names", namedDecList(hello["comp"], tlsCompNames))
+	p.add("tls.point_formats_names", namedDecList(hello["point_formats"], tlsPointFormatNames))
+	p.add("tls.psk_modes_names", namedDecList(hello["psk_modes"], tlsPSKModeNames))
 	p.add("tls.cert_compress_names", namedList(hello["cert_compress"], fromTable(map[uint16]string{1: "zlib", 2: "brotli", 3: "zstd"})))
+	if v, ok := atoi(hello["status_req"]); ok {
+		p.add("tls.status_req_name", tlsStatusReqNames[v])
+	}
+	if v, ok := atoi(hello["max_frag"]); ok {
+		p.add("tls.max_frag_bytes", tlsMaxFragBytes[v])
+	}
+	if v, ok := atoi(hello["heartbeat"]); ok {
+		p.add("tls.heartbeat_name", tlsHeartbeatNames[v])
+	}
 
 	// A cut header would give a fingerprint of part of the ClientHello.
 	if hello["truncated"] == "" {
@@ -629,11 +716,32 @@ func peetPrint(hello map[string]string) string {
 var h2SettingNames = map[string]string{
 	"1": "HEADER_TABLE_SIZE", "2": "ENABLE_PUSH", "3": "MAX_CONCURRENT_STREAMS", "4": "INITIAL_WINDOW_SIZE",
 	"5": "MAX_FRAME_SIZE", "6": "MAX_HEADER_LIST_SIZE", "8": "ENABLE_CONNECT_PROTOCOL", "9": "NO_RFC7540_PRIORITIES",
+	"16": "TLS_RENEG_PERMITTED", "19780": "ENABLE_METADATA",
 }
 
 var h2PseudoNames = map[string]string{"m": ":method", "a": ":authority", "s": ":scheme", "p": ":path"}
 
-func deriveH2(p *pairs, akamai string) {
+var h2HeadersFlagBits = []struct {
+	mask uint64
+	name string
+}{
+	{0x01, "END_STREAM"},
+	{0x04, "END_HEADERS"},
+	{0x08, "PADDED"},
+	{0x20, "PRIORITY"},
+}
+
+func h2HeadersFlags(v uint64) string {
+	var names []string
+	for _, b := range h2HeadersFlagBits {
+		if v&b.mask != 0 {
+			names = append(names, b.name)
+		}
+	}
+	return strings.Join(names, ",")
+}
+
+func deriveH2(p *pairs, akamai string, detail map[string]string) {
 	parts := strings.Split(akamai, "|")
 	if len(parts) != 4 {
 		return
@@ -663,6 +771,33 @@ func deriveH2(p *pairs, akamai string) {
 		}
 	}
 	p.add("h2.pseudo_names", strings.Join(pseudo, ","))
+	if f, ok := parseHex(detail["first_headers_flags"]); ok && detail["first_headers_flags"] != "" {
+		p.add("h2.first_headers_flags_names", h2HeadersFlags(f))
+	}
+}
+
+func deriveH3(p *pairs, h3 map[string]string) {
+	if h3["settings"] == "" {
+		return
+	}
+	var settings []string
+	for s := range strings.SplitSeq(h3["settings"], ";") {
+		idText, value, ok := strings.Cut(s, ":")
+		if !ok {
+			continue
+		}
+		id, err := strconv.ParseUint(idText, 10, 64)
+		setting := "UNKNOWN_SETTING_" + idText
+		if err == nil {
+			if i := slices.IndexFunc(http3SettingRegistry, func(e regEntry) bool { return e.id == id }); i >= 0 {
+				setting = strings.ToUpper(http3SettingRegistry[i].name)
+			} else if id >= 0x21 && (id-0x21)%0x1f == 0 {
+				setting = greaseName
+			}
+		}
+		settings = append(settings, setting+"="+value)
+	}
+	p.add("h3.settings_names", strings.Join(settings, ";"))
 }
 
 type findings []finding
