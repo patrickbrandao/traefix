@@ -255,7 +255,15 @@ func (x *exporter) encode(batch []queuedRecord) ([]byte, int, []queuedRecord) {
 			x.drop(dropTooLarge, 1)
 			continue
 		}
-		if buf.Len()+len(b)+2 > maxBatchBytes {
+		sep := 0
+		if count > 0 {
+			sep = 1
+		}
+		if buf.Len()+sep+len(b)+2 > maxBatchBytes {
+			if count == 0 {
+				x.drop(dropTooLarge, 1)
+				continue
+			}
 			return x.closeBatch(&buf), count, batch[i:]
 		}
 		if count > 0 {

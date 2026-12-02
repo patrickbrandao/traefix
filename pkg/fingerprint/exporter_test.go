@@ -313,3 +313,29 @@ func TestExporter_noRedirect(t *testing.T) {
 	}, 5*time.Second, 5*time.Millisecond)
 	assert.Empty(t, target.snapshot())
 }
+
+func TestExporter_recordExceedsBatchSpace(t *testing.T) {
+	c := &collector{}
+	srv := httptest.NewServer(c)
+	t.Cleanup(srv.Close)
+
+	x := newTestExporter(t, srv.URL, func(cfg *exporterConfig) { cfg.BatchSize = 2 })
+
+	// Construct a record whose JSON fits under maxBatchBytes alone, but exceeds maxBatchBytes with the batch envelope.
+	oversized := &requestRecord{
+		Type:   recordRequest,
+		Method: "GET",
+		Path:   "/" + strings.Repeat("a", maxBatchBytes-200),
+		Status: 200,
+	}
+	encodedLen := len(oversized.appendJSON(nil))
+	require.LessOrEqual(t, encodedLen, maxBatchBytes)
+
+	x.enqueue(recordRequest, oversized, 100)
+	x.enqueue(recordRequest, testRecord(1), 100)
+
+	require.Eventually(t, func() bool {
+		return c.records() == 1 && x.dropped.get("entrypoint,ep,reason,"+dropTooLarge) == 1
+	}, 5*time.Second, 5*time.Millisecond)
+	assert.Zero(t, x.queued())
+}
