@@ -104,3 +104,21 @@ func TestQUICTrace_settings(t *testing.T) {
 		})
 	}
 }
+
+func TestQUICTrace_emptySettingsTwice(t *testing.T) {
+	tr := &quicTrace{settingsSeen: make(chan struct{})}
+	empty := h3qlog.SettingsFrame{MaxFieldSectionSize: -1, ExtendedConnect: -1, Datagram: -1}
+
+	tr.setSettings(empty)
+	require.NotPanics(t, func() {
+		tr.setSettings(empty)
+		tr.setSettings(h3qlog.SettingsFrame{MaxFieldSectionSize: 16384, ExtendedConnect: -1, Datagram: -1})
+	})
+
+	select {
+	case <-tr.settingsSeen:
+	default:
+		t.Fatal("settingsSeen channel was not closed")
+	}
+	assert.Empty(t, tr.Settings())
+}

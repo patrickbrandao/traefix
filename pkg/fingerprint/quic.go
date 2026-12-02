@@ -271,7 +271,8 @@ type quicTrace struct {
 	streams  map[quic.StreamID]struct{}
 	settings string
 	// settingsSeen is closed with the first SETTINGS frame of the client.
-	settingsSeen chan struct{}
+	settingsSeen   chan struct{}
+	settingsClosed bool
 	// waited makes only the first request wait, for a client that never sends SETTINGS.
 	waited atomic.Bool
 }
@@ -412,10 +413,13 @@ func (t *quicTrace) setSettings(f h3qlog.SettingsFrame) {
 	}
 
 	t.mu.Lock()
-	if t.settings == "" && t.settingsSeen != nil {
-		close(t.settingsSeen)
+	if !t.settingsClosed {
+		t.settingsClosed = true
+		t.settings = b.String()
+		if t.settingsSeen != nil {
+			close(t.settingsSeen)
+		}
 	}
-	t.settings = b.String()
 	t.mu.Unlock()
 }
 
