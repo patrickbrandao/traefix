@@ -100,7 +100,11 @@ func (m *Mesh) learn(source, nodeID string, addresses []string) {
 }
 
 func (m *Mesh) learnAt(source, nodeID string, addresses []string, learnedAt, lastContact time.Time) {
-	addresses = cleanAddresses(addresses)
+	limit := maxPeerAddresses
+	if nodeID == "" {
+		limit = 0
+	}
+	addresses = cleanAddressesLimit(addresses, limit)
 
 	if len(addresses) == 0 || nodeID == m.member.NodeID() || (nodeID != "" && !nodeIDRegexp.MatchString(nodeID)) {
 		return
@@ -627,6 +631,10 @@ func writeFileAtomic(path string, data []byte) error {
 
 // cleanAddresses keeps the addresses with a host and a port, once each, in order, up to the limit.
 func cleanAddresses(addresses []string) []string {
+	return cleanAddressesLimit(addresses, maxPeerAddresses)
+}
+
+func cleanAddressesLimit(addresses []string, limit int) []string {
 	var clean []string
 
 	for _, address := range addresses {
@@ -645,7 +653,7 @@ func cleanAddresses(addresses []string) []string {
 			clean = append(clean, address)
 		}
 
-		if len(clean) == maxPeerAddresses {
+		if limit > 0 && len(clean) == limit {
 			break
 		}
 	}

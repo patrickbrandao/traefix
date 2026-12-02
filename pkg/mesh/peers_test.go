@@ -399,3 +399,25 @@ func TestMesh_connectedAfterForgetLostReturnsCanceled(t *testing.T) {
 	node.mesh.mu.Unlock()
 	assert.False(t, zombie)
 }
+
+func TestMesh_learnManyStaticPeers(t *testing.T) {
+	node := newTestNode(t, "srv1", testToken, nil)
+
+	addrs := make([]string, 0, 12)
+	for i := range 12 {
+		addrs = append(addrs, fmt.Sprintf("198.51.100.%d:7443", i+1))
+	}
+
+	node.mesh.learn(sourcePeers, "", addrs)
+
+	node.mesh.mu.Lock()
+	for _, addr := range addrs {
+		assert.Contains(t, node.mesh.byAddress, addr)
+	}
+	node.mesh.mu.Unlock()
+
+	node.mesh.learn(sourceExchange, "srv-many", addrs)
+	link, ok := node.linkTo("srv-many")
+	require.True(t, ok)
+	assert.Len(t, link.Addresses, maxPeerAddresses)
+}
