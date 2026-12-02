@@ -230,3 +230,59 @@ func TestClusterChallengeHTTP_serverBack(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, askChallenge(t, second, "app.example.com", testChallengeToken).Code)
 }
+
+func TestClusterChallengeHTTP_semaphoreSaturationDoesNotPause(t *testing.T) {
+	server := miniredis.RunT(t)
+
+	first := newTestClusterChallenge(t, server, "srv1")
+	second := newTestClusterChallenge(t, server, "srv2")
+
+	require.NoError(t, first.Present(t.Context(), "app.example.com", testChallengeToken, testChallengeKeyAuth))
+
+	// Saturate all lookup slots and release one right before the wait timeout expires.
+	for range cap(second.lookups) {
+		second.lookups <- struct{}{}
+	}
+	go func() {
+		time.Sleep(clusterChallengeLookupTimeout - 100*time.Millisecond)
+		<-second.lookups
+	}()
+
+	rec := askChallenge(t, second, "app.example.com", testChallengeToken)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, testChallengeKeyAuth, rec.Body.String())
+
+	second.mu.Lock()
+	pausedUntil := second.pausedUntil
+	second.mu.Unlock()
+	assert.True(t, pausedUntil.IsZero())
+
+	for range cap(second.lookups) - 1 {
+		<-second.lookups
+	}
+}
+
+func TestClusterChallengeHTTP_missedPrunesOnExpiry(t *testing.T) {
+	server := miniredis.RunT(t)
+	c := newTestClusterChallenge(t, server, "srv1")
+
+	now := time.Now()
+	c.now = func() time.Time { return now }
+
+	for i := range clusterChallengeMaxMisses {
+		c.missed(fmt.Sprintf("key-%d", i))
+	}
+	assert.Len(t, c.misses, clusterChallengeMaxMisses)
+	assert.Equal(t, now.Add(clusterChallengeMissTTL), c.nextPrune)
+
+	// Fresh cache ignores additional misses without pruning.
+	c.missed("extra-fresh")
+	assert.Len(t, c.misses, clusterChallengeMaxMisses)
+	assert.NotContains(t, c.misses, "extra-fresh")
+
+	// Once expired, expired entries are pruned and the new miss is recorded.
+	now = now.Add(clusterChallengeMissTTL)
+	c.missed("after-expiry")
+	assert.Len(t, c.misses, 1)
+	assert.Contains(t, c.misses, "after-expiry")
+}

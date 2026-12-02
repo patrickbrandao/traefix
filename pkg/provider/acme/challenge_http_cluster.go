@@ -84,6 +84,7 @@ type ClusterChallengeHTTP struct {
 
 	mu          sync.Mutex
 	misses      map[string]time.Time
+	nextPrune   time.Time
 	pausedUntil time.Time
 }
 
@@ -236,15 +237,18 @@ func (c *ClusterChallengeHTTP) lookup(ctx context.Context, token, domain string)
 		return nil, lookupMiss
 	}
 
-	lookupCtx, cancel := context.WithTimeout(ctx, clusterChallengeLookupTimeout)
-	defer cancel()
+	waitCtx, waitCancel := context.WithTimeout(ctx, clusterChallengeLookupTimeout)
+	defer waitCancel()
 
 	select {
 	case c.lookups <- struct{}{}:
 		defer func() { <-c.lookups }()
-	case <-lookupCtx.Done():
+	case <-waitCtx.Done():
 		return nil, lookupError
 	}
+
+	lookupCtx, cancel := context.WithTimeout(ctx, clusterChallengeLookupTimeout)
+	defer cancel()
 
 	if !c.member.HasServer() {
 		return c.askMesh(lookupCtx, key, token, domain)
@@ -331,17 +335,25 @@ func (c *ClusterChallengeHTTP) missed(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if len(c.misses) >= clusterChallengeMaxMisses {
+	if len(c.misses) >= clusterChallengeMaxMisses && !now.Before(c.nextPrune) {
+		var earliest time.Time
 		for k, until := range c.misses {
 			if !now.Before(until) {
 				delete(c.misses, k)
+			} else if earliest.IsZero() || until.Before(earliest) {
+				earliest = until
 			}
 		}
+		c.nextPrune = earliest
 	}
 
 	// When the memory is full of fresh misses, the next ones are not remembered: the limit of lookups still holds.
 	if len(c.misses) < clusterChallengeMaxMisses {
-		c.misses[key] = now.Add(clusterChallengeMissTTL)
+		until := now.Add(clusterChallengeMissTTL)
+		c.misses[key] = until
+		if c.nextPrune.IsZero() || until.Before(c.nextPrune) {
+			c.nextPrune = until
+		}
 	}
 }
 
