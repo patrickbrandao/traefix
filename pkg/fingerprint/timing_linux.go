@@ -50,7 +50,12 @@ func readTimed(c *net.TCPConn, p []byte) (int, time.Time, error) {
 	var n, oobn int
 	var readErr error
 	err = rc.Read(func(fd uintptr) bool {
-		n, oobn, _, _, readErr = unix.Recvmsg(int(fd), p, oob[:], 0)
+		for {
+			n, oobn, _, _, readErr = unix.Recvmsg(int(fd), p, oob[:], 0)
+			if readErr != unix.EINTR {
+				break
+			}
+		}
 		return readErr != unix.EAGAIN
 	})
 	if err != nil {
