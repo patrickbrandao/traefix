@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 const (
@@ -149,5 +151,34 @@ func TestSessionBounds(t *testing.T) {
 	now = now.Add(sessionTTL + time.Second)
 	if len(store.requests(other)) != 0 {
 		t.Error("an expired session is still served")
+	}
+}
+
+func TestEchoUpgradeWithSessionCookie(t *testing.T) {
+	store := newSessionStore()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/echo", echoHandler)
+
+	srv := httptest.NewServer(store.middleware(mux))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/echo"
+	header := http.Header{"Cookie": {sessionCookie + "=" + newSessionID()}}
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, header)
+	if err != nil {
+		t.Fatalf("websocket dial failed: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	defer func() { _ = conn.Close() }()
+
+	if writeErr := conn.WriteMessage(websocket.TextMessage, []byte("ping")); writeErr != nil {
+		t.Fatalf("write failed: %v", writeErr)
+	}
+	mt, msg, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read failed: %v", err)
+	}
+	if mt != websocket.TextMessage || string(msg) != "ping" {
+		t.Fatalf("got (%d, %q), want (TextMessage, %q)", mt, msg, "ping")
 	}
 }

@@ -201,6 +201,7 @@ func echoHandler(w http.ResponseWriter, r *http.Request) {
 		log.Println(err)
 		return
 	}
+	defer func() { _ = conn.Close() }()
 
 	for {
 		messageType, p, err := conn.ReadMessage()

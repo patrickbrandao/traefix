@@ -85,7 +85,7 @@ func (w *statusWriter) Unwrap() http.ResponseWriter {
 // such as curl, would otherwise open one per request and push the visitors out of the store.
 func (s *sessionStore) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" || r.URL.Path == "/api/session" || strings.HasPrefix(r.URL.Path, "/infopage.Infopage/") {
+		if r.URL.Path == "/health" || r.URL.Path == "/api/session" || r.URL.Path == "/echo" || strings.HasPrefix(r.URL.Path, "/infopage.Infopage/") {
 			next.ServeHTTP(w, r)
 			return
 		}
