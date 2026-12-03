@@ -158,7 +158,10 @@ quando o download falha ou encolhe mais da metade; desligadas com `INFOPAGE_LIST
 
 Memória: as faixas ficam em 16 bytes por endereço (285 mil só no Private Relay), os downloads são lidos em
 streaming e o processo usa `GOMEMLIMIT` de 40 MiB por padrão; no container de 64 MB, pico de 46 MB na
-atualização e 37 MB estável (medido com `docker run --memory=64m`).
+atualização e 37 MB estável (medido com `docker run --memory=64m`). Para proteger o container contra exaustão
+remota, o servidor HTTP usa `ReadHeaderTimeout` de 10 s e `IdleTimeout` de 60 s, `/?wait=` tem teto de 30 s e
+interrompe ao cancelar o contexto do cliente, `/echo` limita mensagens WebSocket a 64 KiB e `/data` rejeita
+(`400 Bad Request`) payloads acima de 100 MB.
 
 Clientes medidos (JA4) vêm da base própria do finger-sniffer (`known_clients.json`) e dos goldens.
 

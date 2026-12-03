@@ -185,7 +185,7 @@ paths:
       summary: Return a payload of a requested size
       description: |
         Returns a response body of the requested size, useful for testing
-        bandwidth and large transfers. The size is `size * unit` bytes.
+        bandwidth and large transfers. The size is `size * unit` bytes, capped at 100 MB.
       parameters:
         - name: size
           in: query
@@ -224,6 +224,12 @@ paths:
               schema:
                 type: string
                 format: binary
+        '400':
+          description: The requested size exceeds the 100 MB maximum limit.
+          content:
+            text/plain:
+              schema:
+                type: string
         '500':
           $ref: '#/components/responses/InternalServerError'
   /health:
@@ -271,7 +277,8 @@ components:
       name: wait
       in: query
       description: |
-        Delay the response by the given Go duration (for example `100ms`, `2s`).
+        Delay the response by the given Go duration (for example `100ms`, `2s`),
+        capped at `30s` and canceled immediately if the client disconnects.
         Invalid values are ignored.
       required: false
       schema:

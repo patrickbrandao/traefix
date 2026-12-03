@@ -39,6 +39,16 @@ const (
 	TB
 )
 
+// Resource limits to protect the 64 MB container from remote exhaustion.
+const (
+	maxWaitDuration         = 30 * time.Second
+	maxEchoMessageBytes     = 64 << 10
+	maxEchoLogBytes         = 256
+	maxDataBytes            = 100 * MB
+	serverReadHeaderTimeout = 10 * time.Second
+	serverIdleTimeout       = 60 * time.Second
+)
+
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
@@ -130,18 +140,22 @@ func main() {
 		protocols.SetUnencryptedHTTP2(true)
 
 		server := &http.Server{
-			Addr:      ":" + port,
-			Handler:   h,
-			Protocols: &protocols,
+			Addr:              ":" + port,
+			Handler:           h,
+			Protocols:         &protocols,
+			ReadHeaderTimeout: serverReadHeaderTimeout,
+			IdleTimeout:       serverIdleTimeout,
 		}
 
 		log.Fatal(server.ListenAndServe())
 	}
 
 	server := &http.Server{
-		Addr:      ":" + port,
-		TLSConfig: &tls.Config{ClientAuth: tls.RequestClientCert},
-		Handler:   h,
+		Addr:              ":" + port,
+		TLSConfig:         &tls.Config{ClientAuth: tls.RequestClientCert},
+		Handler:           h,
+		ReadHeaderTimeout: serverReadHeaderTimeout,
+		IdleTimeout:       serverIdleTimeout,
 	}
 
 	if ca != "" {
@@ -202,6 +216,7 @@ func echoHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.Close() }()
+	conn.SetReadLimit(maxEchoMessageBytes)
 
 	for {
 		messageType, p, err := conn.ReadMessage()
@@ -209,7 +224,9 @@ func echoHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		printBinary(p)
+		if verbose {
+			printBinary(p)
+		}
 		err = conn.WriteMessage(messageType, p)
 		if err != nil {
 			return
@@ -218,9 +235,16 @@ func echoHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func printBinary(s []byte) {
+	truncated := len(s) > maxEchoLogBytes
+	if truncated {
+		s = s[:maxEchoLogBytes]
+	}
 	fmt.Printf("Received b:")
 	for n := range s {
 		fmt.Printf("%d,", s[n])
+	}
+	if truncated {
+		fmt.Printf("...(truncated)")
 	}
 	fmt.Printf("\n")
 }
@@ -236,17 +260,24 @@ func dataHandler(w http.ResponseWriter, r *http.Request) {
 		size = 0
 	}
 
+	var mult int64 = 1
 	unit := queryParams.Get("unit")
 	switch strings.ToLower(unit) {
 	case "kb":
-		size *= KB
+		mult = KB
 	case "mb":
-		size *= MB
+		mult = MB
 	case "gb":
-		size *= GB
+		mult = GB
 	case "tb":
-		size *= TB
+		mult = TB
 	}
+
+	if size > maxDataBytes/mult {
+		http.Error(w, "requested size exceeds maximum limit of 100MB", http.StatusBadRequest)
+		return
+	}
+	size *= mult
 
 	attachment, err := strconv.ParseBool(queryParams.Get("attachment"))
 	if err != nil {
@@ -273,8 +304,15 @@ func infopageHandler(w http.ResponseWriter, r *http.Request) {
 	wait := queryParams.Get("wait")
 	if wait != "" {
 		duration, err := time.ParseDuration(wait)
-		if err == nil {
-			time.Sleep(duration)
+		if err == nil && duration > 0 {
+			duration = min(duration, maxWaitDuration)
+			timer := time.NewTimer(duration)
+			select {
+			case <-timer.C:
+			case <-r.Context().Done():
+				timer.Stop()
+				return
+			}
 		}
 	}
 
