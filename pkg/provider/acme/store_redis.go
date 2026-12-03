@@ -80,9 +80,10 @@ type redisResolver struct {
 	coordinator  *coordinator
 
 	// loaded is false until the certificates were read from the server once.
-	loaded  bool
-	version string
-	account *Account
+	loaded   bool
+	version  string
+	writeGen uint64
+	account  *Account
 
 	certs map[string]*redisCert
 	// dirty holds the certificates that the server does not have yet.
@@ -443,6 +444,7 @@ func (s *RedisStore) merge(resolverName string, certificates []*CertAndStore, re
 
 		resolver.certs[id] = entry
 		resolver.dirty[id] = struct{}{}
+		resolver.writeGen++
 	}
 }
 
@@ -527,6 +529,7 @@ func (s *RedisStore) load(resolverName string) (bool, error) {
 	s.mu.Lock()
 	resolver := s.resolver(resolverName)
 	current := resolver.loaded && resolver.version == version
+	startGen := resolver.writeGen
 	s.mu.Unlock()
 
 	if current {
@@ -579,8 +582,8 @@ func (s *RedisStore) load(resolverName string) (bool, error) {
 			continue
 		}
 
-		// A certificate this instance obtained while the server was away is more recent than the one of the server.
-		if _, dirty := resolver.dirty[id]; ok && dirty && local.notAfter > entry.notAfter {
+		// Never revert a newer local certificate with an older snapshot from the server.
+		if ok && local.notAfter > entry.notAfter {
 			continue
 		}
 
@@ -597,7 +600,11 @@ func (s *RedisStore) load(resolverName string) (bool, error) {
 	}
 
 	resolver.loaded = true
-	resolver.version = version
+	if resolver.writeGen == startGen {
+		resolver.version = version
+	} else {
+		resolver.version = ""
+	}
 
 	return changed, nil
 }
@@ -664,6 +671,7 @@ func (s *RedisStore) flush(resolverName string) (bool, error) {
 		}
 
 		s.mu.Lock()
+		resolver.writeGen++
 		// The certificate may have been replaced while it was sent: then it stays to be sent.
 		if resolver.certs[id] == entry {
 			delete(resolver.dirty, id)

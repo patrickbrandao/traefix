@@ -594,3 +594,32 @@ func TestRedisStore_syncRestoresOfferedAccount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, account, got)
 }
+
+func TestRedisStore_loadDoesNotRevertNewerLocalCertificate(t *testing.T) {
+	server := miniredis.RunT(t)
+	store := newTestRedisStore(t, server, "srv1")
+
+	oldCert := newStoreTestCertificate(t, time.Now().Add(10*24*time.Hour), "race.example.com")
+	newCert := newStoreTestCertificate(t, time.Now().Add(90*24*time.Hour), "race.example.com")
+
+	// Seed Redis with the older certificate via another instance.
+	other := newTestRedisStore(t, server, "srv2")
+	require.NoError(t, other.SaveCertificates("le", []*CertAndStore{oldCert}))
+
+	// Local store already holds the newer certificate and has already cleared dirty (e.g. after flush),
+	// while its version is empty so load() fetches the older snapshot from Redis.
+	store.merge("le", []*CertAndStore{newCert}, true)
+	store.mu.Lock()
+	resolver := store.resolver("le")
+	clear(resolver.dirty)
+	resolver.version = ""
+	store.mu.Unlock()
+
+	changed, err := store.load("le")
+	require.NoError(t, err)
+	assert.False(t, changed)
+
+	certs, err := store.GetCertificates("le")
+	require.NoError(t, err)
+	assert.Equal(t, []*CertAndStore{newCert}, certs)
+}
