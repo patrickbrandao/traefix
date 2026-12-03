@@ -13,6 +13,8 @@ import (
 const (
 	// ForwardAuthDefaultMaxBodySize is the ForwardAuth.MaxBodySize option default value.
 	ForwardAuthDefaultMaxBodySize int64 = -1
+	// ForwardAuthDefaultMaxResponseBodySize is the ForwardAuth.MaxResponseBodySize option default value.
+	ForwardAuthDefaultMaxResponseBodySize int64 = -1
 	// ForwardAuthDefaultTimeout is the ForwardAuth.Timeout option default value.
 	ForwardAuthDefaultTimeout = ptypes.Duration(30 * time.Second)
 	// RetryDefaultMaxRequestBodyBytes is the Retry.MaxRequestBodyBytes option default value.
@@ -382,6 +384,8 @@ type ForwardAuth struct {
 func (f *ForwardAuth) SetDefaults() {
 	defaultMaxBodySize := ForwardAuthDefaultMaxBodySize
 	f.MaxBodySize = &defaultMaxBodySize
+	defaultMaxResponseBodySize := ForwardAuthDefaultMaxResponseBodySize
+	f.MaxResponseBodySize = &defaultMaxResponseBodySize
 	f.Timeout = ForwardAuthDefaultTimeout
 }
 
