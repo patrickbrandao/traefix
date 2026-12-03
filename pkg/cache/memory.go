@@ -119,6 +119,7 @@ func (t *memoryTier) Get(_ context.Context, key string) ([]*Entry, error) {
 		t.account(-it.entry.Size(), -1)
 		s.used -= it.entry.Size()
 	}
+	clear(b.items[len(kept):])
 	b.items = kept
 	if expired > 0 {
 		evictionsMetric(t.store, t.Name(), "ttl", expired)
@@ -182,14 +183,17 @@ func (t *memoryTier) Set(_ context.Context, entry *Entry) error {
 	switch {
 	case replaced >= 0:
 		old := b.items[replaced].entry.Size()
-		b.items[replaced] = memoryItem{entry: entry, until: until}
+		copy(b.items[replaced:], b.items[replaced+1:])
+		b.items[len(b.items)-1] = memoryItem{entry: entry, until: until}
 		b.size += size - old
 		s.used += size - old
 		t.account(size-old, 0)
 	default:
 		if len(b.items) == maxVariants {
 			old := b.items[0].entry.Size()
-			b.items = b.items[1:]
+			copy(b.items, b.items[1:])
+			clear(b.items[len(b.items)-1:])
+			b.items = b.items[:len(b.items)-1]
 			b.size -= old
 			s.used -= old
 			t.account(-old, -1)
@@ -240,6 +244,20 @@ func (t *memoryTier) evict(s *memoryShard, keep *memoryBucket) {
 		}
 		b := elem.Value.(*memoryBucket)
 		if b == keep {
+			var dropped int
+			for s.used > s.budget && len(b.items)-dropped > 1 {
+				old := b.items[dropped].entry.Size()
+				b.size -= old
+				s.used -= old
+				t.account(-old, -1)
+				dropped++
+				evicted++
+			}
+			if dropped > 0 {
+				n := copy(b.items, b.items[dropped:])
+				clear(b.items[n:])
+				b.items = b.items[:n]
+			}
 			break
 		}
 		evicted += len(b.items)

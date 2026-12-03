@@ -210,3 +210,45 @@ func TestLookup(t *testing.T) {
 	_, err = Lookup("missing")
 	assert.Error(t, err)
 }
+
+func TestMemoryTier_varyRespectsMaxSize(t *testing.T) {
+	testCases := []struct {
+		desc          string
+		maxSize       string
+		maxObjectSize string
+		limit         int64
+	}{
+		{desc: "64Ki with 16Ki objects", maxSize: "64Ki", maxObjectSize: "16Ki", limit: 64 * 1024},
+		{desc: "16Ki equal to maxObjectSize", maxSize: "16Ki", maxObjectSize: "16Ki", limit: 16 * 1024},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			tier, err := newMemoryTier("test", &MemoryConfig{
+				MaxSize:       test.maxSize,
+				MaxObjectSize: test.maxObjectSize,
+			})
+			require.NoError(t, err)
+
+			payload := make([]byte, 12*1024)
+			for i := range maxVariants {
+				e := &Entry{
+					Key:        "https://example.com/resource",
+					Status:     200,
+					Body:       payload,
+					VaryNames:  []string{"Accept-Encoding"},
+					VaryValues: []string{"enc-" + string(rune('a'+i))},
+					Expires:    time.Now().Add(time.Minute),
+				}
+				require.NoError(t, tier.Set(t.Context(), e))
+				assert.LessOrEqual(t, tier.bytes.Load(), test.limit)
+			}
+
+			// The most recently written variant must still be present.
+			got, err := tier.Get(t.Context(), "https://example.com/resource")
+			require.NoError(t, err)
+			require.NotEmpty(t, got)
+			assert.Equal(t, []string{"enc-" + string(rune('a'+maxVariants-1))}, got[len(got)-1].VaryValues)
+		})
+	}
+}
