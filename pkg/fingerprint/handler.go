@@ -206,7 +206,7 @@ func (e *EntryPoint) setHeaders(req *http.Request, st *requestState) {
 	if st.wire != nil {
 		s.set(e.headers.ja4h, st.wire.JA4H())
 		if e.headerDetail != detailBasic {
-			s.set(e.headers.ja4hRaw, boundedList([]string{st.wire.JA4HRaw()}, "", maxDetailHeader))
+			s.set(e.headers.ja4hRaw, boundedList([]string{st.wire.JA4HRawRedacted()}, "", maxDetailHeader))
 			order, cookies := requestDetail(st.wire)
 			s.setOpt(e.headers.headerOrder, order)
 			s.setOpt(e.headers.cookieNames, cookies)

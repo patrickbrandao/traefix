@@ -482,3 +482,65 @@ func TestForwardAuthFailOpen_serviceClientCanceledDoesNotFailOpen(t *testing.T) 
 	assert.Equal(t, 499, rec.Code)
 	assert.Zero(t, counter.get("middleware,auth,reason,http_4xx"))
 }
+
+func TestForwardAuth_doesNotLeakCookieValuesViaJA4HRaw(t *testing.T) {
+	var authHeaders http.Header
+	authSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		authHeaders = req.Header.Clone()
+		rw.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(authSrv.Close)
+
+	cfg := failOpenConfig(authSrv.URL)
+	cfg.AuthRequestHeaders = []string{"User-Agent"}
+	middleware, err := NewForward(t.Context(), backendEcho(), cfg, nil, "bot")
+	require.NoError(t, err)
+
+	fpCfg := &static.Fingerprint{}
+	fpCfg.SetDefaults()
+	ep, err := fingerprint.NewEntryPoint(t.Context(), "web", fpCfg, nil, nil)
+	require.NoError(t, err)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	wrapped := &fpListener{Listener: ln, ep: ep}
+	srv := &http.Server{
+		Handler:     ep.Handler(middleware),
+		ConnContext: ep.ConnContext,
+	}
+	go func() { _ = srv.Serve(wrapped) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+ln.Addr().String()+"/", nil)
+	require.NoError(t, err)
+	req.Header.Set("User-Agent", "test-client")
+	req.Header.Set("Cookie", "sid=supersecretcookievalue")
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	require.NotNil(t, authHeaders)
+	assert.NotContains(t, authHeaders, "Cookie")
+	assert.NotEmpty(t, authHeaders.Get("X-Traefix-Ja4h-R"))
+	for _, vals := range authHeaders {
+		for _, v := range vals {
+			assert.NotContains(t, v, "supersecretcookievalue")
+		}
+	}
+}
+
+type fpListener struct {
+	net.Listener
+
+	ep *fingerprint.EntryPoint
+}
+
+func (l *fpListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return l.ep.WrapConn(c), nil
+}
