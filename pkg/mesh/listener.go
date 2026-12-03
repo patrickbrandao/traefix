@@ -171,10 +171,11 @@ func (l *listener) serveTCP(ctx context.Context, conn net.Conn, h2 *http2.Server
 			return
 		}
 
-		context.AfterFunc(ctx, func() { _ = tlsConn.Close() })
+		stop := context.AfterFunc(ctx, func() { _ = tlsConn.Close() })
 
 		go func() {
 			<-notify.closed
+			stop()
 			l.untrack(tlsConn)
 		}()
 

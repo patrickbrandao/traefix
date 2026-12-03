@@ -1,9 +1,13 @@
 package mesh
 
 import (
+	"context"
+	"crypto/tls"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/traefik/traefik/v3/pkg/cluster"
 	"github.com/traefik/traefik/v3/pkg/config/dynamic"
+	"golang.org/x/net/http2"
 )
 
 func satelliteOver(transport string) func(conf *cluster.Configuration) {
@@ -183,4 +188,65 @@ func TestMesh_satellite_metricsAndAPI(t *testing.T) {
 			gauge(registry.linkUp, "peer=casa1=transport=tcp-reverse;") == 0 &&
 			gauge(registry.delivered, "peer=casa1;") == 0
 	}, 15*time.Second, 10*time.Millisecond)
+}
+
+func TestListener_reverseUnregistersAfterFuncOnClose(t *testing.T) {
+	serverID := newTestIdentity(t, "srv1", testToken)
+	clientID := newTestIdentity(t, "sat1", testToken)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var closeCount atomic.Int32
+	closedCh := make(chan struct{})
+
+	l := &listener{
+		identity:    serverID,
+		linkTimeout: 5 * time.Second,
+		conns:       map[net.Conn]struct{}{},
+		reverse: func(conn *tls.Conn, notify *notifyConn, _ string) {
+			_ = conn.Close()
+			<-notify.closed
+			close(closedCh)
+		},
+	}
+
+	serverSide, clientSide := net.Pipe()
+	t.Cleanup(func() { _ = clientSide.Close() })
+
+	counted := &closeCountingConn{Conn: serverSide, closes: &closeCount}
+
+	go func() {
+		cfg := clientID.ClientTLS()
+		cfg.NextProtos = []string{alpnReverse}
+		tc := tls.Client(clientSide, cfg)
+		_ = tc.HandshakeContext(ctx)
+		_ = tc.Close()
+	}()
+
+	l.serveTCP(ctx, counted, &http2.Server{}, http.NotFoundHandler())
+	<-closedCh
+
+	require.Eventually(t, func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return len(l.conns) == 0
+	}, 2*time.Second, 10*time.Millisecond)
+
+	beforeCancel := closeCount.Load()
+	cancel()
+	// Give any leaked AfterFunc callback time to run if stop() was not called.
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, beforeCancel, closeCount.Load())
+}
+
+type closeCountingConn struct {
+	net.Conn
+
+	closes *atomic.Int32
+}
+
+func (c *closeCountingConn) Close() error {
+	c.closes.Add(1)
+	return c.Conn.Close()
 }
