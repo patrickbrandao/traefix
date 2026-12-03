@@ -24,6 +24,8 @@ import (
 
 const typeName = "Coraza"
 
+var errBodyDrained = errors.New("request body already drained")
+
 const (
 	resultAllowed  = "allowed"
 	resultDetected = "detected"
@@ -150,7 +152,7 @@ func (w *waf) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	case err != nil:
 		result = resultError
 		middlewares.GetLogger(req.Context(), w.name, typeName).Error().Err(err).Msg("Processing the request in the WAF")
-		if w.failOpen {
+		if w.failOpen && !errors.Is(err, errBodyDrained) {
 			w.next.ServeHTTP(rw, req)
 			return
 		}
@@ -165,7 +167,7 @@ func (w *waf) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	ww := newResponseWriter(rw, tx, req.Proto, m)
+	ww := newResponseWriter(rw, tx, req.Proto, m, w.failOpen)
 	w.next.ServeHTTP(ww, req)
 
 	start = time.Now()
@@ -265,8 +267,15 @@ func processRequest(tx types.Transaction, req *http.Request) (*types.Interruptio
 	}
 
 	if tx.IsRequestBodyAccessible() && req.Body != nil && req.Body != http.NoBody {
-		it, _, err := tx.ReadRequestBodyFrom(req.Body)
+		it, n, err := tx.ReadRequestBodyFrom(req.Body)
 		if err != nil {
+			if n > 0 {
+				if buffered, rerr := tx.RequestBodyReader(); rerr == nil {
+					req.Body = readCloser{Reader: io.MultiReader(buffered, req.Body), Closer: req.Body}
+				} else {
+					return nil, fmt.Errorf("reading the request body: %w (%w)", err, errBodyDrained)
+				}
+			}
 			return nil, fmt.Errorf("reading the request body: %w", err)
 		}
 		if it != nil {
@@ -275,7 +284,7 @@ func processRequest(tx types.Transaction, req *http.Request) (*types.Interruptio
 
 		buffered, err := tx.RequestBodyReader()
 		if err != nil {
-			return nil, fmt.Errorf("reading the buffered request body: %w", err)
+			return nil, fmt.Errorf("reading the buffered request body: %w (%w)", err, errBodyDrained)
 		}
 		// The bytes past the WAF limit are still in the original body, after the buffered ones.
 		req.Body = readCloser{Reader: io.MultiReader(buffered, req.Body), Closer: req.Body}

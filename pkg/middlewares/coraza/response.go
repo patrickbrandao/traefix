@@ -15,10 +15,11 @@ import (
 // the status code and the body, and only sends them once the WAF let them through: a flush before that would commit
 // the status code.
 type responseWriter struct {
-	w     http.ResponseWriter
-	tx    types.Transaction
-	proto string
-	meter *meter
+	w        http.ResponseWriter
+	tx       types.Transaction
+	proto    string
+	meter    *meter
+	failOpen bool
 
 	status        int
 	wroteHeader   bool
@@ -28,8 +29,8 @@ type responseWriter struct {
 	hijacked      bool
 }
 
-func newResponseWriter(w http.ResponseWriter, tx types.Transaction, proto string, m *meter) *responseWriter {
-	return &responseWriter{w: w, tx: tx, proto: proto, meter: m, status: http.StatusOK}
+func newResponseWriter(w http.ResponseWriter, tx types.Transaction, proto string, m *meter, failOpen bool) *responseWriter {
+	return &responseWriter{w: w, tx: tx, proto: proto, meter: m, failOpen: failOpen, status: http.StatusOK}
 }
 
 func (r *responseWriter) Header() http.Header {
@@ -208,6 +209,12 @@ func (r *responseWriter) finish() error {
 
 	switch {
 	case err != nil:
+		if r.failOpen {
+			if relErr := r.releaseBody(); relErr != nil {
+				return fmt.Errorf("processing the response body: %w (release: %w)", err, relErr)
+			}
+			return fmt.Errorf("processing the response body: %w", err)
+		}
 		r.fail()
 		return fmt.Errorf("processing the response body: %w", err)
 	case it != nil:

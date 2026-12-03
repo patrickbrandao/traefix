@@ -460,7 +460,10 @@ func (f failingPhase4Tx) ProcessResponseBody() (*corazatypes.Interruption, error
 }
 
 func (f failingPhase4Tx) ResponseBodyReader() (io.Reader, error) {
-	return nil, f.readerErr
+	if f.readerErr != nil {
+		return nil, f.readerErr
+	}
+	return strings.NewReader("backend-body"), nil
 }
 
 func TestCoraza_phase4ErrorClearsHeaders(t *testing.T) {
@@ -479,7 +482,7 @@ func TestCoraza_phase4ErrorClearsHeaders(t *testing.T) {
 			rec.Header().Set("Content-Length", "100")
 			rec.Header().Set("X-Backend", "1")
 
-			rw := newResponseWriter(rec, test.tx, "HTTP/1.1", &meter{})
+			rw := newResponseWriter(rec, test.tx, "HTTP/1.1", &meter{}, false)
 			rw.WriteHeader(http.StatusOK)
 			require.Error(t, rw.finish())
 
@@ -490,4 +493,56 @@ func TestCoraza_phase4ErrorClearsHeaders(t *testing.T) {
 			assert.Empty(t, rec.Body.String())
 		})
 	}
+
+	t.Run("ProcessResponseBody error with failOpen releases buffered response", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		rec.Header().Set("X-Backend", "1")
+
+		rw := newResponseWriter(rec, failingPhase4Tx{processErr: errors.New("boom")}, "HTTP/1.1", &meter{}, true)
+		rw.WriteHeader(http.StatusOK)
+		require.Error(t, rw.finish())
+
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "1", rec.Header().Get("X-Backend"))
+		assert.Equal(t, "backend-body", rec.Body.String())
+	})
+}
+
+type partialFailingReader struct {
+	prefix []byte
+	sent   bool
+}
+
+func (r *partialFailingReader) Read(p []byte) (int, error) {
+	if !r.sent {
+		r.sent = true
+		n := copy(p, r.prefix)
+		return n, nil
+	}
+	return 0, errors.New("read failed")
+}
+
+func (r *partialFailingReader) Close() error { return nil }
+
+func TestCoraza_failOpenRestoresPartiallyReadRequestBody(t *testing.T) {
+	var gotPrefix []byte
+	next := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		buf := make([]byte, 5)
+		n, _ := req.Body.Read(buf)
+		gotPrefix = buf[:n]
+		rw.WriteHeader(http.StatusOK)
+	})
+
+	h, err := New(t.Context(), next, dynamic.Coraza{
+		Directives: []string{"SecRuleEngine On", "SecRequestBodyAccess On"},
+		FailOpen:   true,
+	}, "coraza-failopen-partial")
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/upload", &partialFailingReader{prefix: []byte("hello")})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "hello", string(gotPrefix))
 }
