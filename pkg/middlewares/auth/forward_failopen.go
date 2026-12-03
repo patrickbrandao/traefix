@@ -209,6 +209,16 @@ func (fa *forwardAuth) failOpenReasonForResponse(resp *http.Response) (string, b
 	return "", false
 }
 
+// isDenialResponse reports whether the authentication server already returned a definitive
+// non-2xx verdict that failOpen must not override on a body read error.
+func (fa *forwardAuth) isDenialResponse(resp *http.Response) bool {
+	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
+		return false
+	}
+	_, shouldFailOpen := fa.failOpenReasonForResponse(resp)
+	return !shouldFailOpen
+}
+
 // letThrough serves the request after a failure of the authentication server, as no verdict was given.
 func (fa *forwardAuth) letThrough(rw http.ResponseWriter, req *http.Request, reason, detail string) {
 	// The client could have sent the headers the authentication server sets on success.

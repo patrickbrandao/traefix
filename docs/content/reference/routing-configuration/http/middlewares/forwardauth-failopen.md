@@ -94,7 +94,7 @@ With `failOpen`, the request reaches the backend in these cases, which the `reas
 
 When Traefix lets a request through, it removes the client headers listed in `authResponseHeaders` and matched by `authResponseHeadersRegex`, so that a client can't forge the verdict, then sets `failOpen.header`.
 
-A `2XX` response grants access, and a `4XX` response with the `denyRequiresResponseHeader` header goes back to the client, as in Traefik. A request whose client goes away is not counted as a failure.
+A `2XX` response grants access, and a `4XX` response with the `denyRequiresResponseHeader` header goes back to the client, as in Traefik. Once the authentication server has returned a definitive non-`2XX` verdict (`3XX`, or a `4XX` that does not trigger `failOpen`), a timeout or connection error while reading its response body does not trigger `failOpen` and returns `500 Internal Server Error`. A request whose client goes away is not counted as a failure.
 
 The worst case adds `timeout` to the request. Set `timeout` explicitly: `failOpen` doesn't change its default of `30s`.
 

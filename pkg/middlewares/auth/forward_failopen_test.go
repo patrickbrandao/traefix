@@ -544,3 +544,104 @@ func (l *fpListener) Accept() (net.Conn, error) {
 	}
 	return l.ep.WrapConn(c), nil
 }
+
+func TestForwardAuthFailOpen_bodyReadErrorDoesNotBypassDenial(t *testing.T) {
+	testCases := []struct {
+		desc             string
+		statusCode       int
+		verdictHeader    string
+		denyRequires     string
+		expectFailOpen   bool
+		expectStatusCode int
+	}{
+		{
+			desc:             "403 with required verdict header does not fail open on truncated body",
+			statusCode:       http.StatusForbidden,
+			verdictHeader:    "bot",
+			denyRequires:     "X-Verdict",
+			expectFailOpen:   false,
+			expectStatusCode: http.StatusInternalServerError,
+		},
+		{
+			desc:             "401 without denyRequiresResponseHeader does not fail open on truncated body",
+			statusCode:       http.StatusUnauthorized,
+			expectFailOpen:   false,
+			expectStatusCode: http.StatusInternalServerError,
+		},
+		{
+			desc:             "302 redirect does not fail open on truncated body",
+			statusCode:       http.StatusFound,
+			expectFailOpen:   false,
+			expectStatusCode: http.StatusInternalServerError,
+		},
+		{
+			desc:             "403 missing required verdict header still fails open on truncated body",
+			statusCode:       http.StatusForbidden,
+			denyRequires:     "X-Verdict",
+			expectFailOpen:   true,
+			expectStatusCode: http.StatusOK,
+		},
+		{
+			desc:             "500 still fails open on truncated body",
+			statusCode:       http.StatusInternalServerError,
+			expectFailOpen:   true,
+			expectStatusCode: http.StatusOK,
+		},
+		{
+			desc:             "200 still fails open on truncated body",
+			statusCode:       http.StatusOK,
+			expectFailOpen:   true,
+			expectStatusCode: http.StatusOK,
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			counter := useFailOpenCounter(t)
+
+			authSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+				if test.verdictHeader != "" {
+					rw.Header().Set("X-Verdict", test.verdictHeader)
+				}
+				rw.Header().Set("Content-Length", "100")
+				rw.WriteHeader(test.statusCode)
+				rc := http.NewResponseController(rw)
+				_ = rc.Flush()
+				conn, _, err := rc.Hijack()
+				if err == nil {
+					_ = conn.Close()
+				}
+			}))
+			t.Cleanup(authSrv.Close)
+
+			nextCalled := false
+			next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+				nextCalled = true
+				rw.WriteHeader(http.StatusOK)
+			})
+
+			cfg := dynamic.ForwardAuth{
+				Address: authSrv.URL,
+				Timeout: ptypes.Duration(2 * time.Second),
+				FailOpen: &dynamic.ForwardAuthFailOpen{
+					DenyRequiresResponseHeader: test.denyRequires,
+				},
+			}
+
+			h, err := NewForward(t.Context(), next, cfg, nil, "auth")
+			require.NoError(t, err)
+
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/", nil))
+
+			assert.Equal(t, test.expectStatusCode, rec.Code)
+			assert.Equal(t, test.expectFailOpen, nextCalled)
+			if test.expectFailOpen {
+				assert.InDelta(t, 1.0, counter.get("middleware,auth,reason,network"), 0.001)
+			} else {
+				assert.Zero(t, counter.get("middleware,auth,reason,network"))
+				assert.Zero(t, counter.get("middleware,auth,reason,timeout"))
+			}
+		})
+	}
+}

@@ -377,7 +377,7 @@ func (fa *forwardAuth) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 			rw.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if fa.failOpenOnError(rw, req, readError) {
+		if !fa.isDenialResponse(forwardResponse) && fa.failOpenOnError(rw, req, readError) {
 			return
 		}
 		logger.Debug().Err(readError).Msgf("Error reading body %s", target)
