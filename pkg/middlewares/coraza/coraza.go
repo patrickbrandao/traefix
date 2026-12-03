@@ -42,8 +42,9 @@ var wafs = struct {
 }{byKey: map[string]*cachedWAF{}}
 
 type cachedWAF struct {
-	waf      corazawaf.WAF
-	lastUsed time.Time
+	waf        corazawaf.WAF
+	lastUsed   time.Time
+	hostStates []fileState
 }
 
 // wafCacheTTL bounds the life of the WAFs no configuration builds anymore.
@@ -93,12 +94,16 @@ func getWAF(name string, config dynamic.Coraza) (corazawaf.WAF, error) {
 	}
 
 	if c, ok := wafs.byKey[key]; ok {
-		c.lastUsed = now
-		return c.waf, nil
+		if hostFilesUnchanged(c.hostStates) {
+			c.lastUsed = now
+			return c.waf, nil
+		}
+		delete(wafs.byKey, key)
 	}
 
+	rfs := newRulesFS(config.CRSEnabled)
 	cfg := corazawaf.NewWAFConfig().
-		WithRootFS(newRulesFS(config.CRSEnabled)).
+		WithRootFS(rfs).
 		WithErrorCallback(func(rule types.MatchedRule) {
 			onLoggedMatch(name, rule)
 		})
@@ -111,7 +116,7 @@ func getWAF(name string, config dynamic.Coraza) (corazawaf.WAF, error) {
 		return nil, fmt.Errorf("compiling the directives: %w", err)
 	}
 
-	wafs.byKey[key] = &cachedWAF{waf: w, lastUsed: now}
+	wafs.byKey[key] = &cachedWAF{waf: w, lastUsed: now, hostStates: rfs.snapshot()}
 
 	return w, nil
 }

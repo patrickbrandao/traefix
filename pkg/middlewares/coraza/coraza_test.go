@@ -546,3 +546,58 @@ func TestCoraza_failOpenRestoresPartiallyReadRequestBody(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "hello", string(gotPrefix))
 }
+
+func TestCoraza_recompilesWhenIncludedFileChanges(t *testing.T) {
+	dir := t.TempDir()
+	ruleFile := filepath.Join(dir, "rules.conf")
+
+	require.NoError(t, os.WriteFile(ruleFile, []byte(`SecRule REQUEST_URI "@streq /block-v1" "id:1001,phase:1,deny,status:403"`), 0o600))
+
+	cfg := dynamic.Coraza{
+		Directives: []string{"SecRuleEngine On", "Include " + filepath.Join(dir, "*.conf")},
+	}
+	next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		rw.WriteHeader(http.StatusOK)
+	})
+
+	h1, err := New(t.Context(), next, cfg, "coraza-include-reload")
+	require.NoError(t, err)
+
+	rec := httptest.NewRecorder()
+	h1.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/block-v1", nil))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	rec = httptest.NewRecorder()
+	h1.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/block-v2", nil))
+	assert.Equal(t, http.StatusOK, rec.Code)
+
+	// Rebuilding without changing any file reuses the cached WAF.
+	h1Cached, err := New(t.Context(), next, cfg, "coraza-include-reload")
+	require.NoError(t, err)
+	assert.Equal(t, h1.(*waf).waf, h1Cached.(*waf).waf)
+
+	// Modifying the included file invalidates the cache on the next build.
+	require.NoError(t, os.WriteFile(ruleFile, []byte(`SecRule REQUEST_URI "@streq /block-v2" "id:1001,phase:1,deny,status:403"`), 0o600))
+
+	h2, err := New(t.Context(), next, cfg, "coraza-include-reload")
+	require.NoError(t, err)
+
+	rec = httptest.NewRecorder()
+	h2.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/block-v1", nil))
+	assert.Equal(t, http.StatusOK, rec.Code)
+
+	rec = httptest.NewRecorder()
+	h2.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/block-v2", nil))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	// Adding a new file matching the glob also invalidates the cache.
+	extraFile := filepath.Join(dir, "extra.conf")
+	require.NoError(t, os.WriteFile(extraFile, []byte(`SecRule REQUEST_URI "@streq /block-v3" "id:1002,phase:1,deny,status:403"`), 0o600))
+
+	h3, err := New(t.Context(), next, cfg, "coraza-include-reload")
+	require.NoError(t, err)
+
+	rec = httptest.NewRecorder()
+	h3.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/block-v3", nil))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
