@@ -197,6 +197,8 @@ func (m *Mesh) serveUDP(rw http.ResponseWriter, req *http.Request, info forwardI
 	timeout += m.linkTimeout
 
 	conn := udp.NewFlowConn(udpAddr(info.Remote), timeout, flow.Send, func() { _ = flow.Close() })
+	stopClose := context.AfterFunc(req.Context(), func() { _ = conn.Close() })
+	defer stopClose()
 
 	received := make(chan struct{})
 

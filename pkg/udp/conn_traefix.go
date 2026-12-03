@@ -6,6 +6,10 @@ import (
 	"time"
 )
 
+// maxFlowMsgs bounds the packets buffered inside Conn.readLoop for NewFlowConn
+// so that backpressure propagates to the mesh Flow backlog instead of growing RAM unbounded.
+const maxFlowMsgs = 16
+
 // flowHooks are what a session made outside a listener sends its packets through, and tells when it ends (Traefix).
 type flowHooks struct {
 	send  func(p []byte) error

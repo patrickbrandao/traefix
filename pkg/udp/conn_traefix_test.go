@@ -91,3 +91,32 @@ func TestNewFlowConn_closeStopsReadLoop(t *testing.T) {
 		return runtime.NumGoroutine() <= before+5
 	}, 2*time.Second, 10*time.Millisecond)
 }
+
+func TestNewFlowConn_boundsPendingMsgs(t *testing.T) {
+	conn := NewFlowConn(&net.UDPAddr{IP: net.IPv4(198, 51, 100, 7), Port: 5353}, time.Hour, func([]byte) error { return nil }, func() {})
+	t.Cleanup(func() { _ = conn.Close() })
+
+	for range maxFlowMsgs {
+		require.True(t, conn.Deliver([]byte("pkt")))
+	}
+
+	// The next delivery must block until a packet is read or the connection closes.
+	delivered := make(chan bool, 1)
+	go func() {
+		delivered <- conn.Deliver([]byte("overflow"))
+	}()
+
+	select {
+	case <-delivered:
+		t.Fatal("Deliver should block when c.msgs reached maxFlowMsgs")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	require.NoError(t, conn.Close())
+	select {
+	case ok := <-delivered:
+		assert.False(t, ok)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Deliver did not unblock after Close")
+	}
+}

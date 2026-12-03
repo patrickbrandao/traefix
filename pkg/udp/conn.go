@@ -303,13 +303,18 @@ func (c *Conn) readLoop() {
 			}
 		}
 
+		receiveCh := c.receiveCh
+		if c.flow != nil && len(c.msgs) >= maxFlowMsgs {
+			receiveCh = nil
+		}
+
 		select {
 		case cBuf := <-c.readCh:
 			msg := c.msgs[0]
 			c.msgs = c.msgs[1:]
 			n := copy(cBuf, msg)
 			c.sizeCh <- n
-		case msg := <-c.receiveCh:
+		case msg := <-receiveCh:
 			c.msgs = append(c.msgs, msg)
 		case <-c.doneCh:
 			return
