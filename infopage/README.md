@@ -178,3 +178,13 @@ services:
        - --port=2001
        - --name=iamfoo
 ```
+
+## Running as Non-Root
+
+The `tmsoftbrasil/traefix-infopage` image omits a `USER` directive to preserve default port `80` compatibility with `traefik/whoami` deployments. For hardened deployments, run the container as a non-root user with a non-privileged port (or with `CAP_NET_BIND_SERVICE` when binding port `80`):
+
+```console
+$ docker run -d --user 65532:65532 --cap-drop=ALL --read-only \
+    -e INFOPAGE_PORT_NUMBER=8080 -p 8080:8080 \
+    tmsoftbrasil/traefix-infopage
+```

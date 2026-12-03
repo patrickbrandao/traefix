@@ -47,6 +47,12 @@ As bibliotecas que o fingerprint usa são forks com o prefixo `traefix-`, ligado
   **GitHub Actions está desativado no repositório** durante o desenvolvimento inicial
   (reativar: `gh api -X PUT repos/patrickbrandao/traefix/actions/permissions -F enabled=true`).
   Requer os secrets `DOCKERHUB_USERNAME` e `DOCKERHUB_TOKEN` no repositório.
+- **Execução como usuário não-root:** tanto `Dockerfile.traefix` quanto `infopage/Dockerfile` mantêm o
+  padrão do upstream (sem diretiva `USER`) por compatibilidade com portas privilegiadas (`80`/`443`) e
+  acesso opcional a `/var/run/docker.sock`. Em produção, recomenda-se rodar com usuário não-root em
+  tempo de execução (`--user 65532:65532 --cap-drop=ALL --cap-add=NET_BIND_SERVICE` ao usar portas
+  `< 1024`, ou `--user 65532:65532 --cap-drop=ALL --read-only` com portas não privilegiadas como `8080`,
+  e `securityContext.runAsNonRoot: true` em Kubernetes).
 - Local: `scripts/traefix/docker-build.sh` (requer `docker login`).
 - Build auto-contido em `Dockerfile.traefix` (compila WebUI + Go).
 - Na imagem, o binário é `/traefix` (entrypoint); `/traefik` é um link simbólico para ele.
