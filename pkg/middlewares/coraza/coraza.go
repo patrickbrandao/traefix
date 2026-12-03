@@ -168,7 +168,7 @@ func (w *waf) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	case it != nil:
 		result = resultBlocked
 		observability.SetStatusErrorf(req.Context(), "WAF interruption by rule %d", it.RuleID)
-		rw.WriteHeader(statusFromInterruption(it, http.StatusForbidden))
+		rw.WriteHeader(applyInterruption(rw.Header(), it))
 		return
 	}
 
@@ -227,14 +227,20 @@ func (m *meter) add(start time.Time) {
 	m.mu.Unlock()
 }
 
-func statusFromInterruption(it *types.Interruption, defaultStatus int) int {
-	if it.Action == "deny" && it.Status != 0 {
+func applyInterruption(header http.Header, it *types.Interruption) int {
+	if it.Action == "redirect" {
+		if it.Data != "" {
+			header.Set("Location", it.Data)
+		}
+		if it.Status != 0 {
+			return it.Status
+		}
+		return http.StatusFound
+	}
+	if it.Status != 0 {
 		return it.Status
 	}
-	if it.Action == "deny" {
-		return http.StatusForbidden
-	}
-	return defaultStatus
+	return http.StatusForbidden
 }
 
 // processRequest runs the phases 1 and 2, from the connection and the request.

@@ -601,3 +601,91 @@ func TestCoraza_recompilesWhenIncludedFileChanges(t *testing.T) {
 	h3.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/block-v3", nil))
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 }
+
+func TestCoraza_redirectAndDropActions(t *testing.T) {
+	testCases := []struct {
+		desc         string
+		directives   []string
+		wantCode     int
+		wantLocation string
+	}{
+		{
+			desc: "phase 1 redirect default 302",
+			directives: []string{
+				"SecRuleEngine On",
+				`SecRule REQUEST_URI "@streq /hit" "id:2001,phase:1,redirect:https://example.com/blocked"`,
+			},
+			wantCode:     http.StatusFound,
+			wantLocation: "https://example.com/blocked",
+		},
+		{
+			desc: "phase 1 redirect custom 301",
+			directives: []string{
+				"SecRuleEngine On",
+				`SecRule REQUEST_URI "@streq /hit" "id:2002,phase:1,status:301,redirect:https://example.com/moved"`,
+			},
+			wantCode:     http.StatusMovedPermanently,
+			wantLocation: "https://example.com/moved",
+		},
+		{
+			desc: "phase 3 redirect clears backend headers and sets Location",
+			directives: []string{
+				"SecRuleEngine On",
+				`SecRule RESPONSE_HEADERS:X-Secret "@streq yes" "id:2003,phase:3,redirect:https://example.com/denied"`,
+			},
+			wantCode:     http.StatusFound,
+			wantLocation: "https://example.com/denied",
+		},
+		{
+			desc: "phase 3 drop does not return backend 200",
+			directives: []string{
+				"SecRuleEngine On",
+				`SecRule RESPONSE_HEADERS:X-Secret "@streq yes" "id:2004,phase:3,drop"`,
+			},
+			wantCode: http.StatusForbidden,
+		},
+		{
+			desc: "phase 4 drop does not return backend 200",
+			directives: []string{
+				"SecRuleEngine On",
+				"SecResponseBodyAccess On",
+				"SecResponseBodyMimeType text/plain",
+				`SecRule RESPONSE_BODY "@contains leak" "id:2005,phase:4,drop"`,
+			},
+			wantCode: http.StatusForbidden,
+		},
+		{
+			desc: "phase 4 redirect sets Location",
+			directives: []string{
+				"SecRuleEngine On",
+				"SecResponseBodyAccess On",
+				"SecResponseBodyMimeType text/plain",
+				`SecRule RESPONSE_BODY "@contains leak" "id:2006,phase:4,status:307,redirect:https://example.com/safe"`,
+			},
+			wantCode:     http.StatusTemporaryRedirect,
+			wantLocation: "https://example.com/safe",
+		},
+	}
+
+	next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		rw.Header().Set("Content-Type", "text/plain")
+		rw.Header().Set("X-Secret", "yes")
+		rw.WriteHeader(http.StatusOK)
+		_, _ = rw.Write([]byte("secret leak payload"))
+	})
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			h, err := New(t.Context(), next, dynamic.Coraza{Directives: test.directives}, "coraza-"+test.desc)
+			require.NoError(t, err)
+
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/hit", nil))
+
+			assert.Equal(t, test.wantCode, rec.Code)
+			assert.Equal(t, test.wantLocation, rec.Header().Get("Location"))
+			assert.Empty(t, rec.Header().Get("X-Secret"))
+			assert.Empty(t, rec.Body.String())
+		})
+	}
+}

@@ -144,7 +144,7 @@ func (r *responseWriter) deny(it *types.Interruption) {
 		r.w.Header().Del(name)
 	}
 	r.w.Header().Set("Content-Length", "0")
-	r.status = statusFromInterruption(it, r.status)
+	r.status = applyInterruption(r.w.Header(), it)
 	r.flushHeader()
 }
 
