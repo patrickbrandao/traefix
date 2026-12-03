@@ -152,6 +152,7 @@ func (m *Mesh) forgetSatellite(entry *peerEntry) {
 	_, current := m.entries[entry]
 	if current {
 		m.removeEntryLocked(entry)
+		m.forgetPeerStateLocked(entry.nodeID)
 	}
 	m.mu.Unlock()
 

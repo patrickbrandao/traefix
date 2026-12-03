@@ -451,3 +451,59 @@ func TestMesh_maxExchangedPeersIgnoresSatellites(t *testing.T) {
 	assert.Contains(t, node.mesh.byNode, fmt.Sprintf("member-%d", maxExchangedPeers-1))
 	assert.NotContains(t, node.mesh.byNode, "member-overflow")
 }
+
+func TestMesh_forgetCleansAuxiliaryMaps(t *testing.T) {
+	node := newTestNode(t, "srv1", testToken, nil)
+
+	// Case 1: forgotten peer cleans inbound and all auxiliary maps.
+	node.mesh.learn(sourceExchange, "peer-gone", []string{"198.51.100.10:7443"})
+	node.mesh.mu.Lock()
+	node.mesh.inbound["peer-gone"] = InboundStatus{NodeID: "peer-gone", LastSeen: node.mesh.now()}
+	node.mesh.mismatches["peer-gone"] = []string{"entryPoints"}
+	node.mesh.quicSeen["peer-gone"] = node.mesh.now()
+	node.mesh.refused["peer-gone"] = struct{}{}
+	node.mesh.quarantines[quarantineKey("http/r1", "peer-gone")] = &quarantine{failures: 3}
+	node.mesh.warned["mismatch/peer-gone/entryPoints"] = struct{}{}
+	// Orphan inbound entry not in byNode.
+	node.mesh.inbound["orphan"] = InboundStatus{NodeID: "orphan", LastSeen: node.mesh.now()}
+	node.mesh.mu.Unlock()
+
+	node.advance(time.Duration(node.mesh.conf.PeerRetention) + time.Second)
+	node.mesh.forgetLost()
+
+	node.mesh.mu.Lock()
+	assert.NotContains(t, node.mesh.inbound, "peer-gone")
+	assert.NotContains(t, node.mesh.inbound, "orphan")
+	assert.NotContains(t, node.mesh.mismatches, "peer-gone")
+	assert.NotContains(t, node.mesh.quicSeen, "peer-gone")
+	assert.NotContains(t, node.mesh.refused, "peer-gone")
+	assert.NotContains(t, node.mesh.quarantines, quarantineKey("http/r1", "peer-gone"))
+	assert.NotContains(t, node.mesh.warned, "mismatch/peer-gone/entryPoints")
+	node.mesh.mu.Unlock()
+
+	assert.Empty(t, node.mesh.Status().Inbound)
+
+	// Case 2: forgotten satellite cleans inbound and auxiliary maps.
+	satEntry := &peerEntry{
+		nodeID:    "sat-gone",
+		addresses: []string{"198.51.100.20:7443"},
+		sources:   map[string]struct{}{sourceSatellite: {}},
+		satellite: true,
+	}
+	satEntry.link = newLink(node.mesh, satEntry)
+	node.mesh.mu.Lock()
+	node.mesh.entries[satEntry] = struct{}{}
+	node.mesh.byNode["sat-gone"] = satEntry
+	node.mesh.inbound["sat-gone"] = InboundStatus{NodeID: "sat-gone", Role: RoleSatellite, LastSeen: node.mesh.now()}
+	node.mesh.quicSeen["sat-gone"] = node.mesh.now()
+	node.mesh.quarantines[quarantineKey("http/r2", "sat-gone")] = &quarantine{failures: 2}
+	node.mesh.mu.Unlock()
+
+	node.mesh.forgetSatellite(satEntry)
+
+	node.mesh.mu.Lock()
+	assert.NotContains(t, node.mesh.inbound, "sat-gone")
+	assert.NotContains(t, node.mesh.quicSeen, "sat-gone")
+	assert.NotContains(t, node.mesh.quarantines, quarantineKey("http/r2", "sat-gone"))
+	node.mesh.mu.Unlock()
+}

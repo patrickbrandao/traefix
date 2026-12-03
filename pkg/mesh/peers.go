@@ -255,6 +255,31 @@ func (m *Mesh) removeEntryLocked(entry *peerEntry) {
 	m.dirty = true
 }
 
+func (m *Mesh) forgetPeerStateLocked(nodeID string) {
+	if nodeID == "" {
+		return
+	}
+
+	delete(m.inbound, nodeID)
+	delete(m.mismatches, nodeID)
+	delete(m.quicSeen, nodeID)
+	delete(m.refused, nodeID)
+
+	suffix := "\x00" + nodeID
+	for key := range m.quarantines {
+		if strings.HasSuffix(key, suffix) {
+			delete(m.quarantines, key)
+		}
+	}
+
+	mismatchPrefix := "mismatch/" + nodeID + "/"
+	for key := range m.warned {
+		if strings.HasPrefix(key, mismatchPrefix) {
+			delete(m.warned, key)
+		}
+	}
+}
+
 // connected records that an instance answered at an address of an entry, and tells the link whether to keep the session.
 func (m *Mesh) connected(entry *peerEntry, address string, theirs hello) error {
 	now := m.now()
@@ -520,11 +545,18 @@ func (m *Mesh) forgetLost() {
 		}
 
 		m.removeEntryLocked(entry)
+		m.forgetPeerStateLocked(entry.nodeID)
 		forgotten = append(forgotten, forgottenEntry{
 			nodeID:    entry.nodeID,
 			addresses: slices.Clone(entry.addresses),
 			cancel:    entry.cancel,
 		})
+	}
+
+	for nodeID, inbound := range m.inbound {
+		if _, known := m.byNode[nodeID]; !known && now.Sub(inbound.LastSeen) > retention {
+			m.forgetPeerStateLocked(nodeID)
+		}
 	}
 	m.mu.Unlock()
 
