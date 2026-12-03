@@ -89,6 +89,51 @@ func TestEchoHandlerReadLimit(t *testing.T) {
 	}
 }
 
+func TestEchoHandlerConnectionLimitAndIdleTimeout(t *testing.T) {
+	slots := make(chan struct{}, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveEcho(w, r, slots, 100*time.Millisecond, time.Second)
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	c1, r1, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial 1 failed: %v", err)
+	}
+	defer func() { _ = r1.Body.Close(); _ = c1.Close() }()
+
+	c2, r2, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial 2 failed: %v", err)
+	}
+	defer func() { _ = r2.Body.Close(); _ = c2.Close() }()
+
+	// Third concurrent connection must be rejected with 503.
+	c3, r3, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err == nil {
+		_ = c3.Close()
+		t.Fatal("expected 3rd websocket connection to fail")
+	}
+	if r3 == nil || r3.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("got status %v, want 503", r3)
+	}
+	_ = r3.Body.Close()
+
+	// Idle connection must be closed by echoReadTimeout and release its slot.
+	if _, _, readErr := c1.ReadMessage(); readErr == nil {
+		t.Fatal("expected idle connection to close after read timeout")
+	}
+
+	c4, r4, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("expected slot to be released after idle timeout: %v", err)
+	}
+	_ = r4.Body.Close()
+	_ = c4.Close()
+}
+
 func TestHealthHandlerStatusCodeValidation(t *testing.T) {
 	t.Cleanup(func() {
 		mutexHealthState.Lock()

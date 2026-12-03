@@ -47,7 +47,12 @@ const (
 	maxDataBytes            = 100 * MB
 	serverReadHeaderTimeout = 10 * time.Second
 	serverIdleTimeout       = 60 * time.Second
+	maxEchoConns            = 64
+	echoReadTimeout         = 60 * time.Second
+	echoWriteTimeout        = 10 * time.Second
 )
+
+var echoSlots = make(chan struct{}, maxEchoConns)
 
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
@@ -210,6 +215,18 @@ func openAPIHandler(w http.ResponseWriter, _ *http.Request) {
 }
 
 func echoHandler(w http.ResponseWriter, r *http.Request) {
+	serveEcho(w, r, echoSlots, echoReadTimeout, echoWriteTimeout)
+}
+
+func serveEcho(w http.ResponseWriter, r *http.Request, slots chan struct{}, readTimeout, writeTimeout time.Duration) {
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	default:
+		http.Error(w, "too many websocket connections", http.StatusServiceUnavailable)
+		return
+	}
+
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Println(err)
@@ -219,6 +236,10 @@ func echoHandler(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(maxEchoMessageBytes)
 
 	for {
+		if err := conn.SetReadDeadline(time.Now().Add(readTimeout)); err != nil {
+			return
+		}
+
 		messageType, p, err := conn.ReadMessage()
 		if err != nil {
 			return
@@ -226,6 +247,10 @@ func echoHandler(w http.ResponseWriter, r *http.Request) {
 
 		if verbose {
 			printBinary(p)
+		}
+
+		if err := conn.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+			return
 		}
 		err = conn.WriteMessage(messageType, p)
 		if err != nil {
