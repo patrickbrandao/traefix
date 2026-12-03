@@ -119,7 +119,7 @@ func newSessionRequest(r *http.Request, status int) sessionRequest {
 
 	req := sessionRequest{
 		Time:     h("Time"),
-		Method:   r.Method,
+		Method:   clip(r.Method),
 		Path:     clip(r.URL.Path),
 		Dest:     clip(r.Header.Get("Sec-Fetch-Dest")),
 		Status:   status,
@@ -227,7 +227,7 @@ func isHTTPS(r *http.Request) bool {
 
 func clip(s string) string {
 	if len(s) > maxSessionField {
-		return s[:maxSessionField]
+		return strings.Clone(s[:maxSessionField])
 	}
-	return s
+	return strings.Clone(s)
 }

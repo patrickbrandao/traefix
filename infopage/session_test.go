@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/gorilla/websocket"
 )
@@ -180,5 +181,25 @@ func TestEchoUpgradeWithSessionCookie(t *testing.T) {
 	}
 	if mt != websocket.TextMessage || string(msg) != "ping" {
 		t.Fatalf("got (%d, %q), want (TextMessage, %q)", mt, msg, "ping")
+	}
+}
+
+func TestClipClonesBackingArray(t *testing.T) {
+	large := strings.Repeat("a", maxSessionField*4)
+	clipped := clip(large)
+	if len(clipped) != maxSessionField {
+		t.Fatalf("len = %d, want %d", len(clipped), maxSessionField)
+	}
+	if unsafe.StringData(clipped) == unsafe.StringData(large) {
+		t.Fatal("clipped string shares backing array with large input")
+	}
+
+	sub := large[:10]
+	cloned := clip(sub)
+	if cloned != sub {
+		t.Fatalf("cloned = %q, want %q", cloned, sub)
+	}
+	if unsafe.StringData(cloned) == unsafe.StringData(sub) {
+		t.Fatal("short clipped string shares backing array with input")
 	}
 }
