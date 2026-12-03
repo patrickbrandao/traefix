@@ -564,7 +564,9 @@ func TestNormalizeAcceptEncoding(t *testing.T) {
 func TestParseCacheControl(t *testing.T) {
 	cc := parseCacheControl([]string{`private="Set-Cookie, X-User", max-age=60`, "Public"})
 
-	assert.Equal(t, "Set-Cookie, X-User", cc["private"])
+	unqualified, strip := cc.private()
+	assert.False(t, unqualified)
+	assert.Equal(t, []string{"Set-Cookie", "X-User"}, strip)
 	assert.True(t, cc.has("public"))
 	d, ok := cc.seconds("max-age")
 	assert.True(t, ok)
@@ -573,6 +575,62 @@ func TestParseCacheControl(t *testing.T) {
 	d, ok = parseCacheControl([]string{"max-age=abc"}).seconds("max-age")
 	assert.True(t, ok)
 	assert.Zero(t, d)
+
+	d, ok = parseCacheControl([]string{"max-age=0, max-age=60"}).seconds("max-age")
+	assert.True(t, ok)
+	assert.Zero(t, d)
+
+	unqualified, strip = parseCacheControl([]string{"private", `private="X-Debug"`}).private()
+	assert.True(t, unqualified)
+	assert.Nil(t, strip)
+
+	unqualified, strip = parseCacheControl([]string{`private="X-User"`, `private="X-Trace"`}).private()
+	assert.False(t, unqualified)
+	assert.Equal(t, []string{"X-User", "X-Trace"}, strip)
+}
+
+func TestHTTPCache_repeatedPrivateDirectives(t *testing.T) {
+	t.Run("unqualified private followed by qualified private is not stored", func(t *testing.T) {
+		b := &backend{handler: http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			rw.Header().Add("Cache-Control", "private, max-age=60")
+			rw.Header().Add("Cache-Control", `private="X-Debug"`)
+			rw.Header().Set("X-Debug", "trace-1")
+			rw.WriteHeader(http.StatusOK)
+			_, _ = rw.Write([]byte("secret"))
+		})}
+
+		h := newHandler(t, dynamic.HTTPCache{}, b)
+		rec1 := do(h, http.MethodGet, "http://api.test/private", nil)
+		rec2 := do(h, http.MethodGet, "http://api.test/private", nil)
+
+		assert.Equal(t, "MISS", rec1.Header().Get(headerXCacheStatus))
+		assert.Equal(t, "MISS", rec2.Header().Get(headerXCacheStatus))
+		assert.Equal(t, int32(2), b.calls.Load())
+	})
+
+	t.Run("multiple qualified private directives strip all named headers", func(t *testing.T) {
+		b := &backend{handler: http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			rw.Header().Add("Cache-Control", `private="X-User", max-age=60`)
+			rw.Header().Add("Cache-Control", `private="X-Trace"`)
+			rw.Header().Set("X-User", "alice")
+			rw.Header().Set("X-Trace", "req-1")
+			rw.Header().Set("X-Public", "ok")
+			rw.WriteHeader(http.StatusOK)
+			_, _ = rw.Write([]byte("body"))
+		})}
+
+		h := newHandler(t, dynamic.HTTPCache{}, b)
+		rec1 := do(h, http.MethodGet, "http://api.test/fields", nil)
+		assert.Equal(t, "MISS", rec1.Header().Get(headerXCacheStatus))
+		assert.Equal(t, "alice", rec1.Header().Get("X-User"))
+		assert.Equal(t, "req-1", rec1.Header().Get("X-Trace"))
+
+		rec2 := do(h, http.MethodGet, "http://api.test/fields", nil)
+		assert.Equal(t, "HIT", rec2.Header().Get(headerXCacheStatus))
+		assert.Empty(t, rec2.Header().Get("X-User"))
+		assert.Empty(t, rec2.Header().Get("X-Trace"))
+		assert.Equal(t, "ok", rec2.Header().Get("X-Public"))
+	})
 }
 
 func TestHTTPCache_beforeCompress(t *testing.T) {

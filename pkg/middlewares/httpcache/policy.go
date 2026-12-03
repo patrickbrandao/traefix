@@ -24,7 +24,7 @@ var hopByHop = []string{
 	"Age", headerCacheStatus, headerXCacheStatus,
 }
 
-type cacheControl map[string]string
+type cacheControl map[string][]string
 
 // parseCacheControl reads Cache-Control directives, keeping the quoted values whole: private="a, b" is one directive.
 func parseCacheControl(values []string) cacheControl {
@@ -38,7 +38,7 @@ func parseCacheControl(values []string) cacheControl {
 			if name == "" {
 				continue
 			}
-			cc[name] = strings.Trim(strings.TrimSpace(value), `"`)
+			cc[name] = append(cc[name], strings.Trim(strings.TrimSpace(value), `"`))
 		}
 	}
 	return cc
@@ -63,17 +63,40 @@ func (cc cacheControl) has(name string) bool {
 }
 
 // seconds returns the value of a delta-seconds directive. A directive with an invalid value counts as 0, so that
-// a malformed max-age never makes a response fresh.
+// a malformed max-age never makes a response fresh. When repeated, the smallest duration wins.
 func (cc cacheControl) seconds(name string) (time.Duration, bool) {
-	v, ok := cc[name]
+	vs, ok := cc[name]
 	if !ok {
 		return 0, false
 	}
-	n, err := strconv.ParseInt(v, 10, 64)
-	if err != nil || n < 0 {
-		return 0, true
+	var best time.Duration
+	for i, v := range vs {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			return 0, true
+		}
+		d := time.Duration(min(n, int64(maxDeltaSeconds))) * time.Second
+		if i == 0 || d < best {
+			best = d
+		}
 	}
-	return time.Duration(min(n, int64(maxDeltaSeconds))) * time.Second, true
+	return best, true
+}
+
+// private reports whether a response is private as a whole, and otherwise the headers to strip before storing.
+func (cc cacheControl) private() (bool, []string) {
+	vs, ok := cc["private"]
+	if !ok {
+		return false, nil
+	}
+	var strip []string
+	for _, v := range vs {
+		if v == "" {
+			return true, nil
+		}
+		strip = append(strip, fields(v)...)
+	}
+	return false, strip
 }
 
 // maxDeltaSeconds is the cap of delta-seconds values (RFC 9111 §1.2.2), which also keeps the duration from overflowing.

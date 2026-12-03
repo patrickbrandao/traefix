@@ -114,12 +114,9 @@ func (r *recorder) decide() {
 		return
 	}
 
-	var strip []string
-	if private, ok := cc["private"]; ok {
-		if private == "" {
-			return
-		}
-		strip = fields(private)
+	unqualified, strip := cc.private()
+	if unqualified {
+		return
 	}
 
 	vary, star := varyNames(header)
