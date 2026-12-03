@@ -266,7 +266,7 @@ paths:
         '200':
           description: The health status code was updated.
         '400':
-          description: The request body could not be decoded as an integer.
+          description: The request body could not be decoded as an integer or is outside 100..599.
           content:
             text/plain:
               schema:

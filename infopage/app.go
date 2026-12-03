@@ -417,6 +417,10 @@ func healthHandler(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if statusCode < 100 || statusCode > 599 {
+			http.Error(w, "status code must be between 100 and 599", http.StatusBadRequest)
+			return
+		}
 
 		fmt.Printf("Update health check status code [%d]\n", statusCode)
 

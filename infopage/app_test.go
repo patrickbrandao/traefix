@@ -88,3 +88,30 @@ func TestEchoHandlerReadLimit(t *testing.T) {
 		t.Fatal("expected error after sending oversized websocket message")
 	}
 }
+
+func TestHealthHandlerStatusCodeValidation(t *testing.T) {
+	t.Cleanup(func() {
+		mutexHealthState.Lock()
+		currentHealthState.StatusCode = http.StatusOK
+		mutexHealthState.Unlock()
+	})
+
+	for _, body := range []string{"-1", "0", "99", "600", "1000"} {
+		t.Run("invalid_"+body, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/health", strings.NewReader(body))
+			rec := httptest.NewRecorder()
+			healthHandler(rec, req)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("POST /health (%s): got %d, want 400", body, rec.Code)
+			}
+
+			getReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", http.NoBody)
+			getRec := httptest.NewRecorder()
+			healthHandler(getRec, getReq)
+			if getRec.Code != http.StatusOK {
+				t.Fatalf("GET /health after invalid POST (%s): got %d, want 200", body, getRec.Code)
+			}
+		})
+	}
+}
