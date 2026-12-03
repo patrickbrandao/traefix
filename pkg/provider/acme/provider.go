@@ -999,10 +999,14 @@ func (p *Provider) renewCertificates(ctx context.Context, renewPeriod, renewInte
 		}
 	}
 
-	certificates, renewed := p.electRenewals(ctx, certificates)
+	elected, renewed := p.electRenewals(ctx, certificates)
 	defer renewed()
 
-	for _, cert := range certificates {
+	for _, item := range elected {
+		if item.ctx.Err() != nil {
+			continue
+		}
+		cert := item.cert
 		client, err := p.getClient()
 		if err != nil {
 			logger.Info().Err(err).Msgf("Error renewing ACME certificate: %+v", cert.Domain)
@@ -1036,7 +1040,7 @@ func (p *Provider) renewCertificates(ctx context.Context, renewPeriod, renewInte
 			UseARICertID:     true,
 		}
 
-		renewedCert, err := renewCertificate(ctx, client.Certificate.Renew, res, opts)
+		renewedCert, err := renewCertificate(item.ctx, client.Certificate.Renew, res, opts)
 		if err != nil {
 			logger.Error().Err(err).Msgf("Error renewing ACME certificate: %v", cert.Domain)
 			continue

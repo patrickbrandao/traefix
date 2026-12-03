@@ -107,16 +107,16 @@ func TestProvider_electRenewals_takesAnnouncedRenewals(t *testing.T) {
 	// The instance that announced it finds the renewal taken, and takes the other one.
 	elected, done := second.provider.electRenewals(t.Context(), second.certificates())
 	require.Len(t, elected, 1)
-	assert.Equal(t, "example.org", elected[0].Domain.Main)
+	assert.Equal(t, "example.org", elected[0].cert.Domain.Main)
 	done()
 
 	// The check of the first instance finds nothing due by itself: it renews what it took.
 	elected, done = first.provider.electRenewals(t.Context(), nil)
 	require.Len(t, elected, 1)
-	assert.Equal(t, "example.com", elected[0].Domain.Main)
+	assert.Equal(t, "example.com", elected[0].cert.Domain.Main)
 
 	renewed := newStoreTestCertificate(t, in90Days().Add(24*time.Hour), "example.com")
-	require.NoError(t, first.provider.addCertificateForDomain(elected[0].Domain,
+	require.NoError(t, first.provider.addCertificateForDomain(elected[0].cert.Domain,
 		&certificate.Resource{Certificate: renewed.Certificate.Certificate, PrivateKey: renewed.Key}, "default"))
 	done()
 
@@ -164,6 +164,9 @@ func TestCoordinator_acquireAll_waitsOnce(t *testing.T) {
 	start := time.Now()
 	locks := second.coord.acquireAll(t.Context(), ids)
 	elapsed := time.Since(start)
+	for _, res := range locks {
+		res.stop()
+	}
 
 	assert.Len(t, locks, len(ids))
 	assert.GreaterOrEqual(t, elapsed, testElectionStep)
@@ -184,9 +187,63 @@ func TestCoordinator_acquireAll_afterItsOwnFailure(t *testing.T) {
 	// The instance that failed lets the other instances try first: with one level, two steps.
 	start := time.Now()
 	locks := first.coord.acquireAll(t.Context(), []string{failed, other})
+	for _, res := range locks {
+		res.stop()
+	}
 
 	assert.Len(t, locks, 2)
 	assert.GreaterOrEqual(t, time.Since(start), 2*testElectionStep)
+}
+
+func TestCoordinator_acquireAll_keepsFirstLocksDuringLastSleep(t *testing.T) {
+	server := miniredis.RunT(t)
+
+	first := newTestInstance(t, server, "srv1", 50, true)
+	first.coord.lockTTL = 120 * time.Millisecond
+	first.coord.step = 150 * time.Millisecond
+
+	failed := certID([]string{"failed.example.com"})
+	other := certID([]string{"other.example.com"})
+
+	first.coord.failed(t.Context(), failed, errors.New("boom"), false)
+	first.advance(coordinatorBackoff[0] + time.Second)
+
+	// (levels+1)*step = 300ms > lockTTL (120ms): the lock for "other" must be kept alive during the sleep for "failed".
+	locks := first.coord.acquireAll(t.Context(), []string{failed, other})
+	t.Cleanup(func() {
+		for _, res := range locks {
+			res.stop()
+			_ = res.lock.Release(t.Context())
+		}
+	})
+
+	require.Len(t, locks, 2)
+	assert.True(t, first.held(other))
+	assert.True(t, first.held(failed))
+	assert.NoError(t, locks[other].ctx.Err())
+}
+
+func TestProvider_electRenewals_cancelsContextOnLockLoss(t *testing.T) {
+	server := miniredis.RunT(t)
+
+	first := newTestInstance(t, server, "srv1", 50, true)
+	first.coord.lockTTL = 150 * time.Millisecond
+
+	first.resolve("example.com")
+	server.FastForward(testElectionLockTTL + time.Second)
+
+	elected, done := first.provider.electRenewals(t.Context(), first.certificates())
+	t.Cleanup(done)
+	require.Len(t, elected, 1)
+	require.NoError(t, elected[0].ctx.Err())
+
+	// Simulate losing the lock in Redis while renewing.
+	id := certID([]string{"example.com"})
+	server.Del("traefix:lock:" + first.coord.lockName(id))
+
+	require.Eventually(t, func() bool {
+		return elected[0].ctx.Err() != nil
+	}, 2*time.Second, 10*time.Millisecond)
 }
 
 func TestCoordinator_serverDown(t *testing.T) {

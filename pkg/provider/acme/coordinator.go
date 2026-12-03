@@ -106,6 +106,7 @@ type pendingRequest struct {
 // reservation is a renewal this instance took from the announcement of another instance, before it checked its own renewals.
 type reservation struct {
 	lock *cluster.Lock
+	ctx  context.Context
 	stop context.CancelFunc
 }
 
@@ -519,7 +520,7 @@ func (c *coordinator) acquire(ctx context.Context, id string) (*cluster.Lock, er
 
 // acquireAll does what acquire does for several certificates at once, e.g. the renewals of one check:
 // the instance waits for its turn once, not once for each certificate.
-func (c *coordinator) acquireAll(ctx context.Context, ids []string) map[string]*cluster.Lock {
+func (c *coordinator) acquireAll(ctx context.Context, ids []string) map[string]*reservation {
 	if c.member.Priority() == 0 || len(ids) == 0 {
 		return nil
 	}
@@ -557,7 +558,7 @@ func (c *coordinator) acquireAll(ctx context.Context, ids []string) map[string]*
 		return nil
 	}
 
-	locks := map[string]*cluster.Lock{}
+	locks := map[string]*reservation{}
 
 	takeAll := func(delay time.Duration, ids []string) {
 		if len(ids) == 0 || sleep(ctx, delay) != nil {
@@ -572,7 +573,8 @@ func (c *coordinator) acquireAll(ctx context.Context, ids []string) map[string]*
 			}
 
 			if lock != nil {
-				locks[id] = lock
+				holdCtx, stop := c.hold(ctx, lock)
+				locks[id] = &reservation{lock: lock, ctx: holdCtx, stop: stop}
 			}
 		}
 	}
@@ -840,11 +842,9 @@ func (c *coordinator) reserve(ctx context.Context, provider *Provider, items []s
 		}
 	}
 
-	for id, lock := range c.acquireAll(ctx, ids) {
-		_, stop := c.hold(ctx, lock)
-
+	for id, res := range c.acquireAll(ctx, ids) {
 		c.mu.Lock()
-		c.reserved[id] = &reservation{lock: lock, stop: stop}
+		c.reserved[id] = res
 		c.mu.Unlock()
 	}
 }

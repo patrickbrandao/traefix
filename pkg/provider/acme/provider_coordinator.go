@@ -162,13 +162,23 @@ func (p *Provider) elected(ctx context.Context, coord *coordinator, id string, l
 	}
 }
 
+type electedRenewal struct {
+	cert *CertAndStore
+	ctx  context.Context
+}
+
 // electRenewals returns the certificates that this instance is elected to renew: the ones it found due and took,
 // and the ones it took from the announcement of an instance with a lower priority.
 // The returned function must be called once the renewals are done.
-func (p *Provider) electRenewals(ctx context.Context, certificates []*CertAndStore) ([]*CertAndStore, func()) {
+func (p *Provider) electRenewals(ctx context.Context, certificates []*CertAndStore) ([]electedRenewal, func()) {
 	coord := p.coordinator()
 	if coord == nil {
-		return certificates, func() {}
+		elected := make([]electedRenewal, 0, len(certificates))
+		for _, cert := range certificates {
+			elected = append(elected, electedRenewal{cert: cert, ctx: ctx})
+		}
+
+		return elected, func() {}
 	}
 
 	if coord.member.Priority() == 0 {
@@ -190,6 +200,7 @@ func (p *Provider) electRenewals(ctx context.Context, certificates []*CertAndSto
 		cert     *CertAndStore
 		previous []byte
 		lock     *cluster.Lock
+		ctx      context.Context
 		stop     context.CancelFunc
 	}
 
@@ -205,7 +216,7 @@ func (p *Provider) electRenewals(ctx context.Context, certificates []*CertAndSto
 			continue
 		}
 
-		renewals = append(renewals, &renewal{id: id, cert: cert, previous: previous, lock: reservation.lock, stop: reservation.stop})
+		renewals = append(renewals, &renewal{id: id, cert: cert, previous: previous, lock: reservation.lock, ctx: reservation.ctx, stop: reservation.stop})
 	}
 
 	due := map[string]*CertAndStore{}
@@ -225,9 +236,8 @@ func (p *Provider) electRenewals(ctx context.Context, certificates []*CertAndSto
 		// The instances above this one take what they can: this one waits for its turn, and renews the rest.
 		coord.announceRenewals(ctx, items)
 
-		for id, lock := range coord.acquireAll(ctx, ids) {
-			_, stop := coord.hold(ctx, lock)
-			renewals = append(renewals, &renewal{id: id, cert: due[id], previous: due[id].Certificate.Certificate, lock: lock, stop: stop})
+		for id, res := range coord.acquireAll(ctx, ids) {
+			renewals = append(renewals, &renewal{id: id, cert: due[id], previous: due[id].Certificate.Certificate, lock: res.lock, ctx: res.ctx, stop: res.stop})
 		}
 	}
 
@@ -238,7 +248,7 @@ func (p *Provider) electRenewals(ctx context.Context, certificates []*CertAndSto
 	// Another instance may have renewed a certificate while this one waited for its turn.
 	coord.store.refresh(p.ResolverName)
 
-	var elected []*CertAndStore
+	var elected []electedRenewal
 	var held []*renewal
 	for _, renewal := range renewals {
 		if !p.hasCertificate(renewal.cert.Domain, renewal.previous) {
@@ -248,7 +258,7 @@ func (p *Provider) electRenewals(ctx context.Context, certificates []*CertAndSto
 			continue
 		}
 
-		elected = append(elected, renewal.cert)
+		elected = append(elected, electedRenewal{cert: renewal.cert, ctx: renewal.ctx})
 		held = append(held, renewal)
 	}
 

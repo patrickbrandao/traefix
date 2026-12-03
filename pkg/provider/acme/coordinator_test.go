@@ -403,7 +403,7 @@ func TestProvider_electRenewals(t *testing.T) {
 	assert.Empty(t, others)
 
 	renewed := newStoreTestCertificate(t, in90Days().Add(24*time.Hour), "example.com")
-	require.NoError(t, first.provider.addCertificateForDomain(elected[0].Domain,
+	require.NoError(t, first.provider.addCertificateForDomain(elected[0].cert.Domain,
 		&certificate.Resource{Certificate: renewed.Certificate.Certificate, PrivateKey: renewed.Key}, "default"))
 	done()
 
