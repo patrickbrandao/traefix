@@ -3,6 +3,7 @@ package mesh
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -109,12 +110,33 @@ func (l *listener) serve(ctx context.Context, handler http.Handler, reverse func
 		h2 := &http2.Server{ReadIdleTimeout: l.linkTimeout / 3, PingTimeout: l.linkTimeout}
 
 		wg.Go(func() {
+			var tempDelay time.Duration
+
 			for {
 				conn, err := l.tcp.Accept()
 				if err != nil {
-					return
+					if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+						return
+					}
+
+					if tempDelay == 0 {
+						tempDelay = 5 * time.Millisecond
+					} else {
+						tempDelay = min(2*tempDelay, time.Second)
+					}
+
+					log.Ctx(ctx).Warn().Err(err).Dur("retryIn", tempDelay).Msg("Unable to accept a TCP link to the mesh")
+
+					select {
+					case <-time.After(tempDelay):
+					case <-ctx.Done():
+						return
+					}
+
+					continue
 				}
 
+				tempDelay = 0
 				go l.serveTCP(ctx, conn, h2, handler)
 			}
 		})
