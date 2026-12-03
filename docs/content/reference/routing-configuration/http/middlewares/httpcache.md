@@ -88,7 +88,7 @@ To cache one group of endpoints, create a router for the group with `PathPrefix`
 
 The middleware stores a `GET` response when all the following conditions hold:
 
-- The request has no `Range` header and no `Cache-Control: no-store`.
+- The request has no `Range` header, no conditional headers (`If-None-Match`, `If-Modified-Since`, `If-Match`, `If-Unmodified-Since`), and no `Cache-Control: no-store`.
 - The request has no `Authorization` header, unless `perUser.headers` lists it.
 - The request has no `Cookie` header, unless `ignoreRequestCookies` is set or `perUser.cookies` lists cookie names.
 - The response status is final, and isn't `206`, `304` or listed in `excludedResponseCodes`.

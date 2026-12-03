@@ -179,9 +179,9 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		}
 	}
 
-	// A range or a HEAD request does not give the whole GET response, so it is answered by the backend
-	// without being stored.
-	canStore := req.Method == http.MethodGet && req.Header.Get("Range") == ""
+	// A range, HEAD, or conditional request does not give the whole GET response, so it is answered by the backend
+	// without being stored or marking the key as uncacheable.
+	canStore := req.Method == http.MethodGet && req.Header.Get("Range") == "" && !conditional(req)
 
 	if canStore && !refresh && h.lockTimeout > 0 && !h.store.Pass(key) {
 		flight, leader := h.store.Join(key)
@@ -218,6 +218,13 @@ func (h *handler) bypass(req *http.Request) bool {
 		return true
 	}
 	return parseCacheControl(req.Header.Values("Cache-Control")).has("no-store")
+}
+
+func conditional(req *http.Request) bool {
+	return req.Header.Get("If-None-Match") != "" ||
+		req.Header.Get("If-Modified-Since") != "" ||
+		req.Header.Get("If-Match") != "" ||
+		req.Header.Get("If-Unmodified-Since") != ""
 }
 
 func (h *handler) wait(ctx context.Context, flight *cache.Flight) (landed, ok bool) {

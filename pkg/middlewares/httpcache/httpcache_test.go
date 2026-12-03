@@ -727,3 +727,62 @@ func TestHTTPCache_isolatesMiddlewaresInSharedStore(t *testing.T) {
 	assert.Equal(t, int32(1), b1.calls.Load())
 	assert.Equal(t, int32(1), b2.calls.Load())
 }
+
+func TestHTTPCache_conditionalMissDoesNotMarkPass(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var unconditionalCalls atomic.Int32
+
+	b := &backend{handler: http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.Header.Get("If-None-Match") != "":
+			rw.WriteHeader(http.StatusNotModified)
+			return
+		case req.Header.Get("If-Match") != "":
+			rw.WriteHeader(http.StatusPreconditionFailed)
+			return
+		}
+		if unconditionalCalls.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		rw.Header().Set("Cache-Control", "max-age=60")
+		rw.WriteHeader(http.StatusOK)
+		_, _ = rw.Write([]byte("fresh"))
+	})}
+
+	h := newHandler(t, dynamic.HTTPCache{}, b)
+	req := httptest.NewRequest(http.MethodGet, "http://api.test/item", nil)
+	key := h.key(req)
+
+	rec304 := do(h, http.MethodGet, "http://api.test/item", map[string]string{"If-None-Match": `"v1"`})
+	assert.Equal(t, http.StatusNotModified, rec304.Code)
+	assert.False(t, h.store.Pass(key))
+
+	rec412 := do(h, http.MethodGet, "http://api.test/item", map[string]string{"If-Match": `"v1"`})
+	assert.Equal(t, http.StatusPreconditionFailed, rec412.Code)
+	assert.False(t, h.store.Pass(key))
+
+	// A concurrent burst of unconditional requests immediately after must still collapse into one backend call.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	results := make([]*httptest.ResponseRecorder, 2)
+	go func() {
+		defer wg.Done()
+		results[0] = do(h, http.MethodGet, "http://api.test/item", nil)
+	}()
+	<-started
+	go func() {
+		defer wg.Done()
+		results[1] = do(h, http.MethodGet, "http://api.test/item", nil)
+	}()
+	time.Sleep(30 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	assert.Equal(t, int32(1), unconditionalCalls.Load())
+	for _, r := range results {
+		assert.Equal(t, http.StatusOK, r.Code)
+		assert.Equal(t, "fresh", r.Body.String())
+	}
+}
