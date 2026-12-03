@@ -1,6 +1,7 @@
 package fingerprint
 
 import (
+	"container/list"
 	"context"
 	"crypto/tls"
 	"maps"
@@ -33,6 +34,8 @@ const (
 // quicHello is what the QUIC handshake tells of a client, until its connection is identified.
 type quicHello struct {
 	at        time.Time
+	key       string
+	elem      *list.Element
 	fromInfo  *ClientHello
 	raw       []byte
 	fromRaw   *ClientHello
@@ -65,6 +68,7 @@ type quicInitialInfo struct {
 type quicPending struct {
 	mu    sync.Mutex
 	byKey map[string]*quicHello
+	order list.List
 }
 
 func (p *quicPending) get(key string, create bool) *quicHello {
@@ -78,18 +82,28 @@ func (p *quicPending) get(key string, create bool) *quicHello {
 	}
 
 	now := time.Now()
-	if len(p.byKey) >= maxQUICPending {
-		for k, v := range p.byKey {
-			if now.Sub(v.at) > quicPendingTTL {
-				delete(p.byKey, k)
-			}
+	// Evict expired entries from the front in O(1) amortized.
+	for front := p.order.Front(); front != nil; front = p.order.Front() {
+		oldest := front.Value.(*quicHello)
+		if now.Sub(oldest.at) <= quicPendingTTL {
+			break
 		}
-		if len(p.byKey) >= maxQUICPending {
-			return nil
+		p.order.Remove(front)
+		oldest.elem = nil
+		delete(p.byKey, oldest.key)
+	}
+	// If still at capacity, evict the oldest entry instead of dropping new handshakes.
+	if len(p.byKey) >= maxQUICPending {
+		if front := p.order.Front(); front != nil {
+			oldest := front.Value.(*quicHello)
+			p.order.Remove(front)
+			oldest.elem = nil
+			delete(p.byKey, oldest.key)
 		}
 	}
 
-	h = &quicHello{at: now}
+	h = &quicHello{at: now, key: key}
+	h.elem = p.order.PushBack(h)
 	p.byKey[key] = h
 	return h
 }
@@ -99,6 +113,10 @@ func (p *quicPending) take(key string) *quicHello {
 	defer p.mu.Unlock()
 
 	h := p.byKey[key]
+	if h != nil && h.elem != nil {
+		p.order.Remove(h.elem)
+		h.elem = nil
+	}
 	delete(p.byKey, key)
 	return h
 }

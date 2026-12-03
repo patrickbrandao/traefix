@@ -167,3 +167,29 @@ func TestQUIC_observeInitialIgnoresForgedDatagrams(t *testing.T) {
 	assert.Empty(t, ep.quic.byKey)
 	ep.quic.mu.Unlock()
 }
+
+func TestQUICPending_evictsOldestWhenFull(t *testing.T) {
+	var p quicPending
+
+	for i := range maxQUICPending {
+		h := p.get(fmt.Sprintf("192.0.2.1:%d", i), true)
+		require.NotNil(t, h)
+	}
+	assert.Len(t, p.byKey, maxQUICPending)
+	assert.Equal(t, maxQUICPending, p.order.Len())
+
+	// Adding a new entry when full must evict the oldest instead of dropping the new handshake.
+	extra := p.get("192.0.2.2:1", true)
+	require.NotNil(t, extra)
+	assert.Len(t, p.byKey, maxQUICPending)
+	assert.Equal(t, maxQUICPending, p.order.Len())
+	assert.Nil(t, p.get("192.0.2.1:0", false))
+	assert.NotNil(t, p.get("192.0.2.1:1", false))
+
+	// Taking an entry must remove it from both the map and the FIFO list.
+	taken := p.take("192.0.2.2:1")
+	require.Same(t, extra, taken)
+	assert.Len(t, p.byKey, maxQUICPending-1)
+	assert.Equal(t, maxQUICPending-1, p.order.Len())
+	assert.Nil(t, p.take("192.0.2.2:1"))
+}
