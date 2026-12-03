@@ -421,3 +421,33 @@ func TestMesh_learnManyStaticPeers(t *testing.T) {
 	require.True(t, ok)
 	assert.Len(t, link.Addresses, maxPeerAddresses)
 }
+
+func TestMesh_maxExchangedPeersIgnoresSatellites(t *testing.T) {
+	node := newTestNode(t, "srv1", testToken, nil)
+
+	node.mesh.mu.Lock()
+	for i := range maxExchangedPeers {
+		id := fmt.Sprintf("sat-%d", i)
+		entry := &peerEntry{
+			nodeID:    id,
+			addresses: []string{fmt.Sprintf("198.51.100.%d:%d", (i%250)+1, 10000+i)},
+			sources:   map[string]struct{}{sourceSatellite: {}},
+			satellite: true,
+		}
+		entry.link = newLink(node.mesh, entry)
+		node.mesh.entries[entry] = struct{}{}
+		node.mesh.byNode[id] = entry
+	}
+	node.mesh.mu.Unlock()
+
+	for i := range maxExchangedPeers {
+		node.mesh.learn(sourceExchange, fmt.Sprintf("member-%d", i), []string{fmt.Sprintf("10.0.%d.%d:7443", i/250, (i%250)+1)})
+	}
+	node.mesh.learn(sourceExchange, "member-overflow", []string{"10.1.0.1:7443"})
+
+	node.mesh.mu.Lock()
+	defer node.mesh.mu.Unlock()
+	assert.Contains(t, node.mesh.byNode, "member-0")
+	assert.Contains(t, node.mesh.byNode, fmt.Sprintf("member-%d", maxExchangedPeers-1))
+	assert.NotContains(t, node.mesh.byNode, "member-overflow")
+}

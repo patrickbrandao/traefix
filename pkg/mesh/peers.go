@@ -142,8 +142,16 @@ func (m *Mesh) learnAt(source, nodeID string, addresses []string, learnedAt, las
 	}
 
 	if !known {
-		if source == sourceExchange && len(m.entries) >= maxExchangedPeers {
-			return
+		if source == sourceExchange {
+			members := 0
+			for e := range m.entries {
+				if !e.satellite {
+					members++
+				}
+			}
+			if members >= maxExchangedPeers {
+				return
+			}
 		}
 
 		entry = m.addEntryLocked(nodeID, addresses, source, learnedAt)
