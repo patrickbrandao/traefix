@@ -635,7 +635,11 @@ func TestHTTPCache_repeatedPrivateDirectives(t *testing.T) {
 
 func TestHTTPCache_beforeCompress(t *testing.T) {
 	body := strings.Repeat("compressible ", 200)
-	b := &backend{handler: respond(map[string]string{"Cache-Control": "max-age=60", "Content-Type": "text/plain"}, http.StatusOK, body)}
+	b := &backend{handler: respond(map[string]string{
+		"Cache-Control": "max-age=60",
+		"Content-Type":  "text/plain",
+		"ETag":          `"v1"`,
+	}, http.StatusOK, body)}
 
 	conf := dynamic.Compress{}
 	conf.SetDefaults()
@@ -644,12 +648,39 @@ func TestHTTPCache_beforeCompress(t *testing.T) {
 
 	h := newHandler(t, dynamic.HTTPCache{}, compressed)
 
-	for range 2 {
-		for _, encoding := range []string{"gzip", "br"} {
-			rec := do(h, http.MethodGet, "http://api.test/", map[string]string{"Accept-Encoding": encoding})
-			assert.Equal(t, encoding, rec.Header().Get("Content-Encoding"))
-			assert.Less(t, rec.Body.Len(), len(body))
-		}
+	for _, encoding := range []string{"gzip", "br"} {
+		miss := do(h, http.MethodGet, "http://api.test/", map[string]string{"Accept-Encoding": encoding})
+		assert.Equal(t, encoding, miss.Header().Get("Content-Encoding"))
+		assert.Less(t, miss.Body.Len(), len(body))
+		encodedLen := strconv.Itoa(miss.Body.Len())
+
+		hit := do(h, http.MethodGet, "http://api.test/", map[string]string{"Accept-Encoding": encoding})
+		assert.Equal(t, http.StatusOK, hit.Code)
+		assert.Equal(t, "HIT", hit.Header().Get(headerXCacheStatus))
+		assert.Equal(t, encoding, hit.Header().Get("Content-Encoding"))
+		assert.Equal(t, encodedLen, hit.Header().Get("Content-Length"))
+
+		head := do(h, http.MethodHead, "http://api.test/", map[string]string{"Accept-Encoding": encoding})
+		assert.Equal(t, http.StatusOK, head.Code)
+		assert.Equal(t, "HIT", head.Header().Get(headerXCacheStatus))
+		assert.Equal(t, encoding, head.Header().Get("Content-Encoding"))
+		assert.Equal(t, encodedLen, head.Header().Get("Content-Length"))
+		assert.Empty(t, head.Body.Bytes())
+
+		notMod := do(h, http.MethodGet, "http://api.test/", map[string]string{
+			"Accept-Encoding": encoding,
+			"If-None-Match":   `"v1"`,
+		})
+		assert.Equal(t, http.StatusNotModified, notMod.Code)
+		assert.Empty(t, notMod.Header().Get("Content-Length"))
+
+		partial := do(h, http.MethodGet, "http://api.test/", map[string]string{
+			"Accept-Encoding": encoding,
+			"Range":           "bytes=0-9",
+		})
+		assert.Equal(t, http.StatusPartialContent, partial.Code)
+		assert.Equal(t, "10", partial.Header().Get("Content-Length"))
+		assert.Len(t, partial.Body.Bytes(), 10)
 	}
 
 	assert.Equal(t, int32(2), b.calls.Load())

@@ -288,7 +288,11 @@ func (h *handler) serve(rw http.ResponseWriter, req *http.Request, e *cache.Entr
 		}
 		lastModified, _ := http.ParseTime(header.Get("Last-Modified"))
 		header.Del("Content-Length")
-		http.ServeContent(rw, req, "", lastModified, bytes.NewReader(e.Body))
+		target := rw
+		if header.Get("Content-Encoding") != "" {
+			target = &encodedLengthWriter{ResponseWriter: rw, length: strconv.Itoa(len(e.Body))}
+		}
+		http.ServeContent(target, req, "", lastModified, bytes.NewReader(e.Body))
 		return
 	}
 
@@ -299,6 +303,23 @@ func (h *handler) serve(rw http.ResponseWriter, req *http.Request, e *cache.Entr
 	if req.Method != http.MethodHead {
 		_, _ = rw.Write(e.Body)
 	}
+}
+
+type encodedLengthWriter struct {
+	http.ResponseWriter
+
+	length string
+}
+
+func (w *encodedLengthWriter) WriteHeader(code int) {
+	if code == http.StatusOK && w.Header().Get("Content-Length") == "" {
+		w.Header().Set("Content-Length", w.length)
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *encodedLengthWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 // fetch sends the request to the backend and stores the response when it can.
