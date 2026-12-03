@@ -22,29 +22,33 @@ SSH_OPTS=(-p "$DEPLOY_PORT" -o ControlMaster=auto -o ControlPath="$CP" -o Contro
 SSH=(ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST")
 C="$DEPLOY_CONTAINER"
 D="$DEPLOY_DIR"
+printf -v C_Q '%q' "$C"
+printf -v D_Q '%q' "$D"
 
 restart() { # $1 = versão esperada (opcional)
+  local ver_q
+  printf -v ver_q '%q' "${1:-}"
   "${SSH[@]}" "set -e
-    docker inspect -f '{{range .Mounts}}{{println .Destination}}{{end}}' $C | grep -qx /traefix || {
+    docker inspect -f '{{range .Mounts}}{{println .Destination}}{{end}}' $C_Q | grep -qx /traefix || {
       echo 'FALHOU: o container não monta /traefix; recrie com bash /root/setup-902-docker-traefik-app.sh'; exit 1; }
-    docker restart -t 5 $C >/dev/null
+    docker restart -t 5 $C_Q >/dev/null
     for i in \$(seq 1 20); do
-      if [ \"\$(docker inspect -f '{{.State.Running}}' $C)\" = true ]; then
-        v=\$(docker exec $C /traefix version 2>/dev/null | awk '/^Version/{print \$2}')
-        [ -z \"$1\" ] || [ \"\$v\" = \"$1\" ] && { sleep 1; docker inspect -f '{{.State.Running}}' $C | grep -q true && { echo \"OK: \$v\"; exit 0; }; }
+      if [ \"\$(docker inspect -f '{{.State.Running}}' $C_Q)\" = true ]; then
+        v=\$(docker exec $C_Q /traefix version 2>/dev/null | awk '/^Version/{print \$2}')
+        [ -z $ver_q ] || [ \"\$v\" = $ver_q ] && { sleep 1; docker inspect -f '{{.State.Running}}' $C_Q | grep -q true && { echo \"OK: \$v\"; exit 0; }; }
       fi
       sleep 0.5
     done
-    echo 'FALHOU: container não subiu'; docker logs --tail 30 $C; exit 1"
+    echo 'FALHOU: container não subiu'; docker logs --tail 30 $C_Q; exit 1"
 }
 
 case "${1:-deploy}" in
   logs)
-    exec "${SSH[@]}" "docker logs -f --tail 50 $C"
+    exec "${SSH[@]}" "docker logs -f --tail 50 $C_Q"
     ;;
   rollback)
     echo ">> rollback para $D/traefix.prev"
-    "${SSH[@]}" "cp -f $D/traefix.prev $D/traefix.tmp && mv -f $D/traefix.tmp $D/traefix"
+    "${SSH[@]}" "cp -f $D_Q/traefix.prev $D_Q/traefix.tmp && mv -f $D_Q/traefix.tmp $D_Q/traefix"
     restart ""
     exit
     ;;
@@ -75,7 +79,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w \
   -o dist/deploy/traefik ./cmd/traefik
 
 echo ">> rsync"
-"${SSH[@]}" "mkdir -p $D && [ ! -f $D/traefix ] || cp -f $D/traefix $D/traefix.prev"
+"${SSH[@]}" "mkdir -p $D_Q && [ ! -f $D_Q/traefix ] || cp -f $D_Q/traefix $D_Q/traefix.prev"
 rsync -az -e "ssh ${SSH_OPTS[*]}" dist/deploy/traefik "$DEPLOY_USER@$DEPLOY_HOST:$D/traefix"
 
 echo ">> restart $C"
