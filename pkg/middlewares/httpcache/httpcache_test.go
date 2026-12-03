@@ -654,3 +654,45 @@ func TestHTTPCache_beforeCompress(t *testing.T) {
 
 	assert.Equal(t, int32(2), b.calls.Load())
 }
+
+func TestHTTPCache_isolatesMiddlewaresInSharedStore(t *testing.T) {
+	store, err := cache.NewStore(t.Name(), &cache.StoreConfig{Memory: &cache.MemoryConfig{MaxSize: "8Mi", MaxObjectSize: "1Mi"}})
+	require.NoError(t, err)
+
+	b1 := &backend{handler: respond(map[string]string{"Cache-Control": "max-age=60"}, http.StatusOK, "from-app1")}
+	b2 := &backend{handler: respond(map[string]string{"Cache-Control": "max-age=60"}, http.StatusOK, "from-app2")}
+
+	raw1, err := New(t.Context(), b1, dynamic.HTTPCache{}, "cache-app1@file")
+	require.NoError(t, err)
+	h1 := raw1.(*handler)
+	h1.store = store
+
+	raw2, err := New(t.Context(), b2, dynamic.HTTPCache{}, "cache-app2@file")
+	require.NoError(t, err)
+	h2 := raw2.(*handler)
+	h2.store = store
+
+	req := httptest.NewRequest(http.MethodGet, "https://example.com/status", nil)
+	assert.True(t, strings.HasPrefix(h1.key(req), "https://example.com/status#"))
+	assert.True(t, strings.HasPrefix(h2.key(req), "https://example.com/status#"))
+	assert.NotEqual(t, h1.key(req), h2.key(req))
+
+	rec1 := do(h1, http.MethodGet, "https://example.com/status", nil)
+	assert.Equal(t, "MISS", rec1.Header().Get(headerXCacheStatus))
+	assert.Equal(t, "from-app1", rec1.Body.String())
+
+	rec2 := do(h2, http.MethodGet, "https://example.com/status", nil)
+	assert.Equal(t, "MISS", rec2.Header().Get(headerXCacheStatus))
+	assert.Equal(t, "from-app2", rec2.Body.String())
+
+	rec1Hit := do(h1, http.MethodGet, "https://example.com/status", nil)
+	assert.Equal(t, "HIT", rec1Hit.Header().Get(headerXCacheStatus))
+	assert.Equal(t, "from-app1", rec1Hit.Body.String())
+
+	rec2Hit := do(h2, http.MethodGet, "https://example.com/status", nil)
+	assert.Equal(t, "HIT", rec2Hit.Header().Get(headerXCacheStatus))
+	assert.Equal(t, "from-app2", rec2Hit.Body.String())
+
+	assert.Equal(t, int32(1), b1.calls.Load())
+	assert.Equal(t, int32(1), b2.calls.Load())
+}

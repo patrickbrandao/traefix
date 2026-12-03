@@ -63,7 +63,7 @@ labels:
 
 The Kubernetes `Middleware` resource doesn't support this middleware yet.
 
-To cache one group of endpoints, create a router for the group with `PathPrefix`, attach the middleware to it, and keep a router without the middleware for the other endpoints. Put `httpCache` before `compress` in the `middlewares` list of the router: the cache then stores the compressed responses, one per `Accept-Encoding`, and a stored response is not compressed again.
+To cache one group of endpoints, create a router for the group with `PathPrefix`, attach the middleware to it, and keep a router without the middleware for the other endpoints. Put `httpCache` before `compress` in the `middlewares` list of the router: the cache then stores the compressed responses, one per `Accept-Encoding`, and a stored response is not compressed again. When multiple routers share the same `httpCache` middleware instance, place `httpCache` before path-rewriting middlewares such as `StripPrefix` or `ReplacePath` so the original request path distinguishes their cached entries.
 
 ## Configuration Options
 

@@ -349,6 +349,8 @@ func (h *handler) key(req *http.Request) string {
 	}
 
 	sum := sha256.New()
+	sum.Write([]byte(h.name))
+	sum.Write([]byte{0})
 	sum.Write([]byte(h.query(req.URL)))
 	for _, name := range h.keyHeaders {
 		sum.Write([]byte{0})
