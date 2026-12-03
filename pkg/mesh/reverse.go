@@ -68,6 +68,13 @@ func (m *Mesh) acceptReverse(tlsConn *tls.Conn, notify *notifyConn, peer string)
 func (l *link) offer(s *session) {
 	l.mu.Lock()
 
+	if l.closed {
+		l.mu.Unlock()
+		s.Close()
+
+		return
+	}
+
 	current := l.session
 	if current != nil && current.transport == TransportQUIC && l.status.Up {
 		l.mu.Unlock()
@@ -89,6 +96,18 @@ func (l *link) offer(s *session) {
 	}
 
 	l.wake()
+}
+
+func (l *link) closeOffered() {
+	l.mu.Lock()
+	l.closed = true
+	s := l.offered
+	l.offered = nil
+	l.mu.Unlock()
+
+	if s != nil {
+		s.Close()
+	}
 }
 
 func (l *link) takeOffered() *session {

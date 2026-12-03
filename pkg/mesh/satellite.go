@@ -163,9 +163,7 @@ func (m *Mesh) forgetSatellite(entry *peerEntry) {
 		entry.cancel()
 	}
 
-	if s := entry.link.takeOffered(); s != nil {
-		s.Close()
-	}
+	entry.link.closeOffered()
 
 	m.logger.Info().Str("peer", entry.nodeID).Msg("A satellite of the mesh no longer links to this instance: it is not reached back any more")
 

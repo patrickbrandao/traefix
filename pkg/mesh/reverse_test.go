@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -249,4 +250,38 @@ type closeCountingConn struct {
 func (c *closeCountingConn) Close() error {
 	c.closes.Add(1)
 	return c.Conn.Close()
+}
+
+func TestLink_offerAfterCloseOfferedClosesSession(t *testing.T) {
+	node := newTestNode(t, "srv1", testToken, nil)
+	entry := &peerEntry{nodeID: "sat1", satellite: true}
+	l := newLink(node.mesh, entry)
+
+	serverSide, clientSide := net.Pipe()
+	t.Cleanup(func() { _ = clientSide.Close() })
+	go func() { _, _ = io.Copy(io.Discard, clientSide) }()
+
+	notify := &notifyConn{Conn: serverSide, closed: make(chan struct{})}
+	h2, err := (&http2.Transport{}).NewClientConn(notify)
+	require.NoError(t, err)
+
+	s1 := &session{
+		transport: TransportTCPReverse,
+		h2:        h2,
+		conn:      notify,
+		done:      notify.closed,
+	}
+
+	l.closeOffered()
+	l.offer(s1)
+
+	select {
+	case <-s1.Done():
+	case <-time.After(time.Second):
+		t.Fatal("offered session was not closed after closeOffered")
+	}
+
+	l.mu.Lock()
+	assert.Nil(t, l.offered)
+	l.mu.Unlock()
 }

@@ -61,6 +61,8 @@ type link struct {
 	role string
 	// offered is a session that a satellite opened over TCP, for the link back to it.
 	offered *session
+	// closed tells that the link was forgotten and must not keep any newly offered session.
+	closed bool
 }
 
 func newLink(m *Mesh, entry *peerEntry) *link {
