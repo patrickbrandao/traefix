@@ -48,6 +48,12 @@ func NewFlowConn(remote net.Addr, timeout time.Duration, send func(p []byte) err
 // Deliver gives a session made by NewFlowConn a packet received for it. It returns false once the session ended.
 func (c *Conn) Deliver(p []byte) bool {
 	select {
+	case <-c.doneCh:
+		return false
+	default:
+	}
+
+	select {
 	case c.receiveCh <- p:
 		return true
 	case <-c.doneCh:

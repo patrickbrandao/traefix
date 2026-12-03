@@ -3,6 +3,7 @@ package udp
 import (
 	"io"
 	"net"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -74,4 +75,19 @@ func TestNewFlowConn_timeout(t *testing.T) {
 
 	_, err := conn.Read(make([]byte, 8))
 	require.ErrorIs(t, err, io.EOF)
+}
+
+func TestNewFlowConn_closeStopsReadLoop(t *testing.T) {
+	before := runtime.NumGoroutine()
+	conns := make([]*Conn, 50)
+	for i := range conns {
+		conns[i] = NewFlowConn(&net.UDPAddr{IP: net.IPv4(198, 51, 100, 7), Port: 5353}, time.Hour, func([]byte) error { return nil }, func() {})
+	}
+	for _, c := range conns {
+		require.NoError(t, c.Close())
+	}
+
+	require.Eventually(t, func() bool {
+		return runtime.NumGoroutine() <= before+5
+	}, 2*time.Second, 10*time.Millisecond)
 }

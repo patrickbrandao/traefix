@@ -289,6 +289,8 @@ func (c *Conn) readLoop() {
 			select {
 			case msg := <-c.receiveCh:
 				c.msgs = append(c.msgs, msg)
+			case <-c.doneCh:
+				return
 			case <-ticker.C:
 				c.muActivity.RLock()
 				deadline := c.lastActivity.Add(c.timeout)
@@ -309,6 +311,8 @@ func (c *Conn) readLoop() {
 			c.sizeCh <- n
 		case msg := <-c.receiveCh:
 			c.msgs = append(c.msgs, msg)
+		case <-c.doneCh:
+			return
 		case <-ticker.C:
 			c.muActivity.RLock()
 			deadline := c.lastActivity.Add(c.timeout)
