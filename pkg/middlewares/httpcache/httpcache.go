@@ -346,6 +346,10 @@ func (h *handler) fetch(rw http.ResponseWriter, req *http.Request, key, fwd stri
 		h.store.MarkPass(key)
 		return
 	}
+	if rec.overflow {
+		h.store.MarkPass(key)
+		return
+	}
 	// A response the client did not receive whole may be incomplete too.
 	if req.Context().Err() != nil || !rec.complete() {
 		return
@@ -365,7 +369,9 @@ func (h *handler) fetch(rw http.ResponseWriter, req *http.Request, key, fwd stri
 		entry.VaryValues = append(entry.VaryValues, varyValue(req, name))
 	}
 
-	h.store.Set(req.Context(), entry)
+	if !h.store.Set(req.Context(), entry) {
+		h.store.MarkPass(key)
+	}
 }
 
 // key identifies the resource and the user of a request. The host and the path stay readable, for a purge by

@@ -786,3 +786,42 @@ func TestHTTPCache_conditionalMissDoesNotMarkPass(t *testing.T) {
 		assert.Equal(t, "fresh", r.Body.String())
 	}
 }
+
+func TestHTTPCache_oversizeEntryMarksPass(t *testing.T) {
+	store, err := cache.NewStore(t.Name(), &cache.StoreConfig{
+		Memory: &cache.MemoryConfig{MaxSize: "64Ki", MaxObjectSize: "4Ki"},
+	})
+	require.NoError(t, err)
+
+	// Body alone fits 4Ki, but with entry overhead + headers it exceeds MaxObjectSize.
+	nearLimitBody := strings.Repeat("a", 4000)
+	bNear := &backend{handler: respond(map[string]string{"Cache-Control": "max-age=60"}, http.StatusOK, nearLimitBody)}
+	rawNear, err := New(t.Context(), bNear, dynamic.HTTPCache{}, "near")
+	require.NoError(t, err)
+	hNear := rawNear.(*handler)
+	hNear.store = store
+
+	reqNear := httptest.NewRequest(http.MethodGet, "http://api.test/near", nil)
+	keyNear := hNear.key(reqNear)
+	recNear := do(hNear, http.MethodGet, "http://api.test/near", nil)
+	assert.Equal(t, http.StatusOK, recNear.Code)
+	assert.True(t, store.Pass(keyNear))
+
+	// Streaming response without Content-Length that overflows maxBody in recorder.
+	overflowBody := strings.Repeat("b", 5000)
+	bOverflow := &backend{handler: http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		rw.Header().Set("Cache-Control", "max-age=60")
+		rw.WriteHeader(http.StatusOK)
+		_, _ = rw.Write([]byte(overflowBody))
+	})}
+	rawOverflow, err := New(t.Context(), bOverflow, dynamic.HTTPCache{}, "overflow")
+	require.NoError(t, err)
+	hOverflow := rawOverflow.(*handler)
+	hOverflow.store = store
+
+	reqOverflow := httptest.NewRequest(http.MethodGet, "http://api.test/overflow", nil)
+	keyOverflow := hOverflow.key(reqOverflow)
+	recOverflow := do(hOverflow, http.MethodGet, "http://api.test/overflow", nil)
+	assert.Equal(t, http.StatusOK, recOverflow.Code)
+	assert.True(t, store.Pass(keyOverflow))
+}

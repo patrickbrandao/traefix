@@ -104,9 +104,9 @@ func (s *Store) Get(ctx context.Context, key string) *Hit {
 	return nil
 }
 
-// Set stores the entry in every tier it fits in.
-func (s *Store) Set(ctx context.Context, entry *Entry) {
-	s.set(ctx, s.tiers, entry)
+// Set stores the entry in every tier it fits in and reports whether at least one tier accepted it.
+func (s *Store) Set(ctx context.Context, entry *Entry) bool {
+	return s.set(ctx, s.tiers, entry)
 }
 
 // Delete removes the key from every tier.
@@ -181,16 +181,20 @@ func (s *Store) promote(ctx context.Context, tiers []Tier, variants []*Entry) {
 	}()
 }
 
-func (s *Store) set(ctx context.Context, tiers []Tier, entry *Entry) {
+func (s *Store) set(ctx context.Context, tiers []Tier, entry *Entry) bool {
 	size := entry.Size()
+	var stored bool
 	for _, t := range tiers {
 		if size > t.MaxObjectSize() {
 			continue
 		}
 		if err := t.Set(ctx, entry); err != nil {
 			log.Ctx(ctx).Debug().Err(err).Str("store", s.name).Str("tier", t.Name()).Msg("Cache write failed")
+			continue
 		}
+		stored = true
 	}
+	return stored
 }
 
 // Registry holds the stores by name.

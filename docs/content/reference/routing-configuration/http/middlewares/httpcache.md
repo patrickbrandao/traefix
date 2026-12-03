@@ -94,7 +94,7 @@ The middleware stores a `GET` response when all the following conditions hold:
 - The response status is final, and isn't `206`, `304` or listed in `excludedResponseCodes`.
 - The response has no `Set-Cookie` header, no `Cache-Control: no-store`, `no-cache` or `private`, and no `Vary: *`. With `private="X-User"`, the response is stored without the named headers.
 - The response has `Cache-Control: s-maxage` or `max-age`, or `Expires`, or `defaultTtl` applies to its status code.
-- The response body fits the largest `maxObjectSize` of the tiers of the store.
+- The stored entry (response body, headers, and metadata) fits the largest `maxObjectSize` of the tiers of the store.
 
 The `Age` header of the backend is deducted from the freshness lifetime. The request headers named in `Vary` select a stored variant. The `Accept-Encoding` values are compared as a sorted set, so `gzip, br` and `br,gzip` share a variant.
 
