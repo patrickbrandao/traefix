@@ -159,4 +159,22 @@ func TestHealthHandlerStatusCodeValidation(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("oversized_body", func(t *testing.T) {
+		body := strings.Repeat(" ", maxHealthBodyBytes+1) + "503"
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/health", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		healthHandler(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST /health (oversized): got %d, want 400", rec.Code)
+		}
+
+		getReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", http.NoBody)
+		getRec := httptest.NewRecorder()
+		healthHandler(getRec, getReq)
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("GET /health after oversized POST: got %d, want 200", getRec.Code)
+		}
+	})
 }

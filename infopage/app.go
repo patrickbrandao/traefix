@@ -50,6 +50,7 @@ const (
 	maxEchoConns            = 64
 	echoReadTimeout         = 60 * time.Second
 	echoWriteTimeout        = 10 * time.Second
+	maxHealthBodyBytes      = 64
 )
 
 var echoSlots = make(chan struct{}, maxEchoConns)
@@ -436,6 +437,7 @@ var (
 
 func healthHandler(w http.ResponseWriter, req *http.Request) {
 	if req.Method == http.MethodPost {
+		req.Body = http.MaxBytesReader(w, req.Body, maxHealthBodyBytes)
 		var statusCode int
 
 		if err := json.NewDecoder(req.Body).Decode(&statusCode); err != nil {
