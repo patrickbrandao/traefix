@@ -524,3 +524,45 @@ func TestForwardHTTP_stripsSpoofedMeshErrorHeader(t *testing.T) {
 	assert.Equal(t, 5, hits)
 	mu.Unlock()
 }
+
+func TestForwardHTTP_stripsSpoofedMeshErrorHeaderAfter1xx(t *testing.T) {
+	var hits int
+	var mu sync.Mutex
+
+	owner := newTestNode(t, "srv1", testToken, withTransport("h2"))
+	owner.owns(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		rw.Header().Add("Link", "</style.css>; rel=preload; as=style")
+		rw.WriteHeader(http.StatusEarlyHints)
+		rw.Header().Set(headerForwardError, "spoofed")
+		rw.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(rw, "ok")
+	}), 0)
+
+	entry := newTestNode(t, "srv2", testToken, withTransport("h2"), owner.address)
+
+	srv := httptest.NewServer(entry.entry())
+	t.Cleanup(srv.Close)
+
+	for range 5 {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/", nil)
+		require.NoError(t, err)
+		req.Host = "app.example.com"
+
+		resp, err := srv.Client().Do(req)
+		require.NoError(t, err)
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		require.NoError(t, err)
+
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "ok", string(body))
+		assert.Empty(t, resp.Header.Get(headerForwardError))
+	}
+
+	mu.Lock()
+	assert.Equal(t, 5, hits)
+	mu.Unlock()
+}

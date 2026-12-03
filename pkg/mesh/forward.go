@@ -750,8 +750,10 @@ type stripForwardErrorWriter struct {
 
 func (w *stripForwardErrorWriter) WriteHeader(code int) {
 	if !w.wroteHeader {
-		w.wroteHeader = true
 		w.Header().Del(headerForwardError)
+		if code < 100 || code >= 200 || code == http.StatusSwitchingProtocols {
+			w.wroteHeader = true
+		}
 	}
 	w.ResponseWriter.WriteHeader(code)
 }
