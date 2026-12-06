@@ -190,6 +190,38 @@ func TestDerive_osMismatch(t *testing.T) {
 	t.Error("os.mismatch missing")
 }
 
+func TestDerive_ttlRewritten(t *testing.T) {
+	testCases := []struct {
+		desc     string
+		synOpts  string
+		expected string
+	}{
+		{desc: "SYN of a consumer system", synOpts: "2-1-3-1-1-8-4-0-0", expected: "TTL reescrito no caminho por equipamento de rede"},
+		{desc: "SYN not cataloged", synOpts: "2", expected: "equipamento de rede ou Unix"},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			req := newDerivedRequest(t)
+			transport := req.Header.Get("X-Traefix-Transport")
+			transport = strings.Replace(transport, "ttl_init=64", "ttl_init=255", 1)
+			transport = strings.Replace(transport, "syn_opts=2-1-3-1-1-8-4-0-0", "syn_opts="+test.synOpts, 1)
+			req.Header.Set("X-Traefix-Transport", transport)
+
+			derived, _ := derive(req, "X-Traefix-", &clientClaim{})
+			for _, d := range derived {
+				if d.Key == "os.ttl_family" {
+					if d.Value != test.expected {
+						t.Errorf("os.ttl_family = %q", d.Value)
+					}
+					return
+				}
+			}
+			t.Error("os.ttl_family missing")
+		})
+	}
+}
+
 func TestDerive_withoutTraefix(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
 

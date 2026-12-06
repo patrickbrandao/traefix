@@ -149,8 +149,13 @@ O infopage tem uma vantagem: os dados vêm da **própria requisição de navega�
 | HTTP-H2-SET | `H2` (SETTINGS e WINDOW_UPDATE) | Chrome `1:65536;2:0;4:6291456;6:262144\|15663105`; Firefox `1:65536;2:0;4:131072;5:16384\|12517377` | de outra família | +20 | Safari/WebKit muda por versão |
 | HTTP-PROTO | `Proto` × `Alpn` | `h2` quando ofereceu `h2` | `h1` com `h2` oferecido | 0, `desconhecido` | Investigar o coletor antes (§13) |
 | HTTP-MATCH | conjunto coerente com o motor | — | — | −15 | "Alívio" principal, mas sozinho não absolve |
+| HTTP-PROXYHDR | `Header-Order` (nomes) | nenhum cabeçalho de proxy | `Proxy-Connection`, `Proxy-Authorization` ou `Via` | +30 | Proxy de empresa; CDN ou proxy reverso na frente do Traefix (`Via`) |
 
 `HTTP-COUNT`, `HTTP-ORDER` e `Ja4h` derivam da mesma lista de cabeçalhos: a quantidade é contada uma vez.
+
+`HTTP-PROXYHDR` vale para qualquer cliente, não só para navegador: quem vaza esses cabeçalhos é o programa
+configurado com um proxy (o wget manda `Proxy-Connection` dentro do túnel TLS). O Traefix remove os cabeçalhos
+hop-by-hop antes do backend, então a regra lê os nomes em `Header-Order`. A linha só aparece quando há um deles.
 
 ### 4.4 `tcp` — SYN e IP
 
@@ -160,7 +165,7 @@ escala de janela, SACK, DSCP, reenvios) **não pontua**.
 | ID | Parâmetro | Ideal | Fora do ideal | Pontos | Falso positivo |
 |---|---|---|---|---:|---|
 | TCP-OS | `Ja4t` (ou `syn_opts` + `syn_win`) × SO do UA | Apple `65535_2-1-3-1-1-8-4-0-0`; Linux/Android `2-4-8-1-3`; Windows `2-1-3-1-1-4` (goldens `tcp/`) | pilha de outro SO | −10 / +20 | VPN/relay que termina o TCP; iCloud Private Relay (o endereço na lista zera a regra) |
-| TCP-TTL | `ttl_init` × SO do UA (TCP e HTTP/3) | 64 Unix/Apple/Android, 128 Windows | diferente, inclusive 255 | +10 (0 se `TCP-OS` já disparou: mesma causa) | VPN, proxy, roteador |
+| TCP-TTL | `ttl_init` × SO do UA (TCP e HTTP/3) | 64 Unix/Apple/Android, 128 Windows | diferente, inclusive 255 | +10 (0 se `TCP-OS` já disparou: mesma causa) | VPN, proxy, roteador; com 255 num SYN de Apple, Linux ou Windows, o texto diz "reescrito no caminho" (nenhum deles parte de 255) |
 | TCP-RAW | `syn_opts` só MSS, ou sem opções | opções completas | SYN mínimo de ferramenta de pacote cru | +25 | Equipamento muito antigo |
 | TCP-HOPS | `hops` ≤ 2 com UA de consumidor | — | origem na mesma rede/datacenter | +5 (+25 quando houver `net` = hosting) | Rede local, teste do próprio dono |
 
@@ -177,6 +182,8 @@ cliente e o Traefix:
 | ID | Parâmetro | Ideal | Fora do ideal | Pontos | Falso positivo |
 |---|---|---|---|---:|---|
 | TIME-RELAY | `Timing` `rtt_gap_us`, `tcp_rtt_us`, `est_to_first_us` | diferença perto de 0, ClientHello em até 5 ms | `rtt_gap_us` > 10 ms **e** > 30% de `tcp_rtt_us` **e** `est_to_first_us` > 5 ms | **+60**, papel `via_proxy`; +5 com `est_to_first_us` ≤ 5 ms (Wi-Fi ou dispositivo lento); 0 no iCloud Private Relay | VPN ou proxy corporativo; pico de Wi-Fi que atrase o TLS e o primeiro byte na mesma conexão |
+| TIME-RELAY (par) | os mesmos | idem | `rtt_gap_us` > 10 ms **e** `est_to_first_us` > 10 ms **e** os dois a menos de 5 ms um do outro, sem a cláusula dos 30% | **+5, em observação**: não muda o papel nem zera alívios | Rede móvel ou satélite que atrase o ClientHello e o TLS na mesma medida |
+| TIME-HANDSHAKE | `Timing` `tcp_rtt_us` × `Transport` `rtt_min_us` | iguais | `tcp_rtt_us` − `rtt_min_us` > 12 ms **e** > 10% de `rtt_min_us`, sem reenvio (`retrans` = 0) | **+5, em observação**; 0 no iCloud Private Relay | Variação da rede no instante do handshake (4G, Wi-Fi em economia de energia) |
 | TIME-NEG | `rtt_gap_us` / `est_to_first_us` negativos | — | — | 0 | Legítimos pela semântica do coletor (§9.3) |
 
 - **Limiares** medidos pelo finger-sniffer no finger-01 (task 313, `docs/dev/traefix-finger-01.md` daquele
@@ -192,6 +199,23 @@ cliente e o Traefix:
 - **HTTP/3** não tem handshake TCP separado do TLS: a regra não se aplica.
 - **iCloud Private Relay** (lista `net`) continua sem pontos: é o relay de privacidade do Safari, não um contorno
   escolhido pelo cliente.
+
+- **Cláusula do par (em observação).** O atraso de um proxy é a volta entre ele e o cliente, qualquer que seja a
+  distância da saída do proxy ao servidor. Com a saída a mais de ~80 ms, esse atraso fica abaixo de 30% da volta
+  TCP e a cláusula principal não dispara. Nas medidas de 2026-12-05 (Squid, nove IPs de saída), `rtt_gap_us` e
+  `est_to_first_us` ficaram a menos de 3,1 ms um do outro em toda conexão pelo proxy (20,8 a 24,4 ms os dois),
+  inclusive nas três saídas em que a cláusula dos 30% falhou.
+- **TIME-HANDSHAKE (em observação).** Um proxy que segura o ACK do handshake até o cliente enviar dados
+  (`TCP_DEFER_ACCEPT`) esconde a espera que o `TIME-RELAY` procura: o ClientHello chega junto com o ACK. Mas a
+  amostra do handshake passa a cobrir cliente, proxy e servidor, e os ACKs seguintes são só do proxy. Nas mesmas
+  medidas, o go-xproxy deu 19 a 43 ms de diferença em todas as conexões, contra 5,1 ms no máximo no acesso
+  direto, pelo Squid e no modo `kernel`. Quando `est_to_first_us` ≤ 0, a explicação registra que o ACK chegou
+  junto com o ClientHello, sem mudar os pontos: esse sinal depende de quando o Traefix atende o `accept`.
+- **Por que "em observação".** As duas regras foram medidas de um cliente só, numa rede fixa a ~22 ms do proxy.
+  Falta conferir com acessos diretos por 4G, Wi-Fi e satélite, onde uma amostra única do handshake ou o envio do
+  ClientHello podem atrasar sem proxy. Até lá valem `observedPoints` (+5), estado `atipico`, sem papel
+  `via_proxy`. Promover uma delas é trocar os pontos em `score.go` e, no `TIME-RELAY`, confirmar o relay.
+- **Limite.** Todo sinal desta família mede a volta cliente↔proxy: um proxy a menos de ~10 ms do cliente passa.
 
 Relógio adiantado, latência alta e reenvios são qualidade (CRITERIA.md): `0` ponto.
 
@@ -240,6 +264,8 @@ Os cinco primeiros são testes de `score_test.go` com os valores dos goldens.
 | Chrome headless | DECL-UA +60, sem alívios; com `webdriver` e SwiftShader, `decl` fica no teto e JS +15 | 60–75 | 88–95 | Automação provável |
 | Safari pelo iCloud Private Relay | TCP-OS, TCP-TTL e TIME-RELAY zerados | ≤ 0 | ≤ 10 | Compatível |
 | Chrome real por SOCKS5 (task 313) | TIME-RELAY +60; TCP-OS zerado (SYN do proxy); sem alívios | 60 | 88 | Automação provável, papel "por proxy ou SOCKS" |
+| Chrome real pelo Squid, saída a 129 ms | TIME-RELAY (par) +5; TCP-OS +20 (SYN do Linux do proxy); TLS −15; HTTP −15 | −5 | 7 | Compatível, enquanto a cláusula estiver em observação |
+| Chrome real pelo go-xproxy (ACK adiado, SYN espelhado) | TIME-HANDSHAKE +5; TLS −15; HTTP −15; TCP −10 | −35 | 1 | Compatível, enquanto a regra estiver em observação |
 | Playwright com stealth | só JS-GPU +15; TLS −15; HTTP −15; TCP −10 | −25 | 2 | Compatível |
 
 O último caso é a limitação que o relatório registra: **fingerprint passivo não pega navegador real

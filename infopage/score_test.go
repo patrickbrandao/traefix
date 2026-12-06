@@ -52,6 +52,7 @@ type client struct {
 	ttlInit                               string
 	gapUs, rttUs                          string
 	estUs                                 string
+	rttMinUs, retrans                     string
 }
 
 var (
@@ -72,6 +73,17 @@ var (
 		h2: "2:0;4:4194304;5:1048576;6:10485760|1073741824|0|a,m,p,s", order: "accept-encoding,user-agent", ja4t: ja4tApple, alpn: "h2", ttlInit: "64",
 	}
 )
+
+func (c *client) transport() string {
+	if c.ttlInit == "" {
+		return ""
+	}
+	transport := "proto=tcp,ipv=4,ttl=" + c.ttlInit + ",ttl_init=" + c.ttlInit + ",hops=14"
+	if c.rttMinUs != "" {
+		transport += ",rtt_min_us=" + c.rttMinUs + ",retrans=" + cmp.Or(c.retrans, "0")
+	}
+	return transport
+}
 
 func newScoreRequest(t *testing.T, c *client, ip string) *http.Request {
 	t.Helper()
@@ -94,9 +106,7 @@ func newScoreRequest(t *testing.T, c *client, ip string) *http.Request {
 	set("H2", c.h2)
 	set("Header-Order", c.order)
 	set("Ja4t", c.ja4t)
-	if c.ttlInit != "" {
-		set("Transport", "proto=tcp,ipv=4,ttl="+c.ttlInit+",ttl_init="+c.ttlInit+",hops=14")
-	}
+	set("Transport", c.transport())
 	gap, rtt := c.gapUs, c.rttUs
 	if gap == "" {
 		gap, rtt = "900", "23000"
@@ -128,6 +138,23 @@ func newScoreRequest(t *testing.T, c *client, ip string) *http.Request {
 var chromeSOCKS = func() client {
 	c := chromeH2
 	c.ja4t, c.gapUs, c.rttUs, c.estUs = ja4tLinux, "14600", "20", "17500"
+	return c
+}()
+
+// chromeSquidFar is Chrome through a Squid whose exit is 129 ms from the server, the curl median of the exit P9
+// measured on 2026-12-05: the relay delay is under 30% of the TCP round trip, and shows the same on both times.
+var chromeSquidFar = func() client {
+	c := chromeH2
+	c.ja4t, c.gapUs, c.rttUs, c.estUs, c.rttMinUs = ja4tLinux, "20800", "128600", "23800", "128200"
+	return c
+}()
+
+// chromeHeldACK is Chrome through go-xproxy on the exit P1 of the same measures: the proxy mirrors the SYN of the
+// client and holds the ACK of the handshake until the ClientHello, so the first byte comes with the ACK and only
+// the handshake sample carries the distance to the client.
+var chromeHeldACK = func() client {
+	c := chromeH2
+	c.gapUs, c.rttUs, c.estUs, c.rttMinUs = "-200", "56300", "-150", "32800"
 	return c
 }()
 
@@ -171,6 +198,16 @@ func TestScoreClients(t *testing.T) {
 		{desc: "Chrome with a slow TLS, ClientHello on time", c: func() client { c := chromeH2; c.gapUs, c.rttUs = "80000", "20000"; return c }(), maxR: 20, fired: []string{idTimeRelay}},
 		{desc: "Chrome through a SOCKS proxy", c: chromeSOCKS, minR: 81, role: roleProxy, fired: []string{idTimeRelay}, silent: []string{idTCPOS}},
 		{desc: "Chrome with a short gap and a late ClientHello", c: func() client { c := chromeH2; c.gapUs, c.estUs = "6000", "12000"; return c }(), maxR: 20, role: roleBrowser, silent: []string{idTimeRelay}},
+		{desc: "Chrome through a proxy with a far exit", c: chromeSquidFar, maxR: 20, role: roleBrowser, fired: []string{idTimeRelay, idTCPOS}, silent: []string{idTimeHandshake}},
+		{desc: "Chrome with a far server and unpaired delays", c: func() client { c := chromeSquidFar; c.estUs = "31000"; return c }(), maxR: 20, role: roleBrowser, silent: []string{idTimeRelay}},
+		{desc: "Chrome through a proxy that holds the ACK", c: chromeHeldACK, maxR: 20, role: roleBrowser, fired: []string{idTimeHandshake}, silent: []string{idTimeRelay, idTCPOS}},
+		{desc: "Chrome with a jittery handshake under the threshold", c: func() client { c := chromeH2; c.rttUs, c.rttMinUs = "40000", "30000"; return c }(), maxR: 20, role: roleBrowser, silent: []string{idTimeHandshake}},
+		{desc: "Chrome with a slow handshake after a retransmission", c: func() client { c := chromeHeldACK; c.retrans = "1"; return c }(), maxR: 20, role: roleBrowser, silent: []string{idTimeHandshake}},
+		{desc: "wget through a proxy", c: func() client {
+			c := curlH2
+			c.ua, c.order = "Wget/1.25.0", "user-agent,accept,accept-encoding,Proxy-Connection"
+			return c
+		}(), minR: 81, role: roleAutomation, fired: []string{"HTTP-PROXYHDR"}},
 	}
 
 	for _, test := range testCases {
@@ -197,6 +234,96 @@ func TestScoreProxyHasNoRelief(t *testing.T) {
 	}
 	if sc.Passive.Families[famTime] != 60 {
 		t.Errorf("time family = %d", sc.Passive.Families[famTime])
+	}
+}
+
+func TestScoreObservedRules(t *testing.T) {
+	testCases := []struct {
+		desc string
+		c    client
+		id   string
+	}{
+		{desc: "paired clause of TIME-RELAY", c: chromeSquidFar, id: idTimeRelay},
+		{desc: "TIME-HANDSHAKE", c: chromeHeldACK, id: idTimeHandshake},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			sc := computeScore(t.Context(), newScoreRequest(t, &test.c, "203.0.113.7"), "X-Traefix-", true, nil)
+			if r := rule(sc, test.id); r == nil || r.Points != observedPoints || r.State != stAtypical {
+				t.Fatalf("%s: %+v", test.id, r)
+			}
+			if sc.Role != roleBrowser {
+				t.Errorf("role = %q", sc.Role)
+			}
+			if r := rule(sc, "TLS-KNOWN"); r == nil || r.Points >= 0 {
+				t.Errorf("an observed rule took the relief away: %+v", r)
+			}
+		})
+	}
+}
+
+func TestScoreHandshakeHeldACK(t *testing.T) {
+	sc := computeScore(t.Context(), newScoreRequest(t, &chromeHeldACK, "203.0.113.7"), "X-Traefix-", true, nil)
+	r := rule(sc, idTimeHandshake)
+	if r == nil || !strings.Contains(r.Reason, "junto com o ClientHello") {
+		t.Errorf("got %+v", r)
+	}
+}
+
+func TestScoreTTLRewritten(t *testing.T) {
+	testCases := []struct {
+		desc     string
+		ja4t     string
+		points   int
+		rewrites bool
+	}{
+		{desc: "SYN of the declared system", ja4t: ja4tApple, points: 10, rewrites: true},
+		{desc: "SYN of another system", ja4t: ja4tLinux},
+		{desc: "SYN not cataloged", ja4t: "1024_2_1460_0", points: 10},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			c := chromeH2
+			c.ja4t, c.ttlInit = test.ja4t, ttlRewritten
+			sc := computeScore(t.Context(), newScoreRequest(t, &c, "203.0.113.7"), "X-Traefix-", true, nil)
+			r := rule(sc, "TCP-TTL")
+			if r == nil || r.Points != test.points || strings.Contains(r.Reason, "reescrito no caminho") != test.rewrites {
+				t.Errorf("got %+v", r)
+			}
+		})
+	}
+}
+
+func TestScoreProxyHeaders(t *testing.T) {
+	testCases := []struct {
+		desc  string
+		order string
+		value string
+	}{
+		{desc: "browser headers", order: orderChrome},
+		{desc: "Proxy-Connection of a program", order: "User-Agent,Accept,Proxy-Connection", value: "proxy-connection"},
+		{desc: "several, once each", order: "via,user-agent,Via,proxy-authorization", value: "via, proxy-authorization"},
+		{desc: "a name that only contains one", order: "user-agent,x-via,proxy-connection-id"},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			c := chromeH2
+			c.order = test.order
+			sc := computeScore(t.Context(), newScoreRequest(t, &c, "203.0.113.7"), "X-Traefix-", true, nil)
+			r := rule(sc, "HTTP-PROXYHDR")
+			if test.value == "" {
+				if r != nil {
+					t.Errorf("got %+v", r)
+				}
+				return
+			}
+			if r == nil || r.Points != 30 || r.Value != test.value {
+				t.Errorf("got %+v", r)
+			}
+		})
 	}
 }
 

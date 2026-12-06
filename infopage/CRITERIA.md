@@ -19,7 +19,7 @@ ruim; a maior parte descreve o sistema operacional ou a rede de acesso. Cores:
 | Valor | Ideal | Classificação | Por quê |
 |---|---|---|---|
 | `ttl`, `hops` | — | azul | Saltos não medem qualidade (MPLS esconde saltos, VPN encurta). RFC 791/8200. |
-| `ttl_init` × User-Agent | igual | verde / amarelo se diferente | 64 = Linux, Android, macOS, iOS; 128 = Windows; 255 = equipamento. Diferente = proxy, VPN, Private Relay ou reescrita de TTL; nunca fraude por si só (p0f). |
+| `ttl_init` × User-Agent | igual | verde / amarelo se diferente | 64 = Linux, Android, macOS, iOS; 128 = Windows; 255 = equipamento, ou TTL reescrito no caminho quando o SYN é de Apple, Linux ou Windows. Diferente = proxy, VPN, Private Relay ou reescrita de TTL; nunca fraude por si só (p0f). |
 | `dscp` | 0 | azul | Remarcado na maioria dos caminhos da internet (RFC 2474, 8325). |
 | `ecn` (IP do SYN) | 0 | azul; CE (3) amarelo | RFC 3168 §6.1.1; ECT no SYN é experimento (RFC 8311). |
 | `df` (IPv4) | 1 | amarelo se 0 | Todo SO moderno liga DF (RFC 1191). |
@@ -85,6 +85,7 @@ cabeçalhos ao que ele anunciou ao abrir a conexão:
 | Valor | Classificação | Por quê |
 |---|---|---|
 | Latência (`rtt_min_us`, depois `tcp_rtt_us`, `rtt_syn_us`, `quic_min_rtt_us`) | verde < 80 ms; azul 80–300 ms; amarelo > 300 ms | Depende da distância (≈ 1 ms por 100 km de fibra). Cloudflare AIM; Anatel ≤ 80 ms terrestre, ≤ 900 ms satélite. Não usar `rtt_us` (srtt): inclui a verificação do certificado pelo cliente. |
+| Latência do handshake (`tcp_rtt_us`, só com `rtt_min_us`) | azul; amarelo quando passa a latência em mais de 12 ms e de 10% | Uma amostra só, a da abertura da conexão. Maior que a menor volta dos dados = o ACK do handshake veio de mais longe (proxy que segura o ACK) ou a rede variou naquele instante. Regra TIME-HANDSHAKE do SCORE.md, em observação. |
 | `rttvar_us` | não exibir como jitter | O kernel o inicia em RTT/2 (RFC 6298); jitter exige várias medições no navegador. |
 | `retrans` | azul | Conexão curta não mede perda; 1 reenvio pode ser sonda TLP (RFC 8985). |
 | `lost` | não usar | `tcpi_lost` é instantâneo, não acumulado. |

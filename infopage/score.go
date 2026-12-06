@@ -23,6 +23,9 @@ const scoreVersion = "score/v1"
 // idTimeRelay is the rule of a proxy or SOCKS seen by the timing of the connection.
 const idTimeRelay = "TIME-RELAY"
 
+// idTimeHandshake is the rule of a handshake round trip longer than the one of the data.
+const idTimeHandshake = "TIME-HANDSHAKE"
+
 // Rule states.
 const (
 	stIdeal         = "ideal"
@@ -528,6 +531,7 @@ func computeScore(ctx context.Context, r *http.Request, pfx string, nav bool, st
 		s.tlsRules()
 		s.httpRules()
 	}
+	s.proxyHeaders()
 	s.tcpRules(&m)
 	relay := s.timeRules(&m)
 	s.netRules(store, &m, sc.Role)
@@ -888,6 +892,35 @@ func (s *scorer) httpRules() {
 	s.matchBonus(famTLS, "TLS-MATCH", "ClientHello coerente", -10, 3)
 }
 
+// proxyHeaderNames are the request headers a client only sends to a proxy, or that a proxy adds.
+var proxyHeaderNames = []string{"proxy-connection", "proxy-authorization", "via"}
+
+// proxyHeaders looks for them in the order of the headers: the Traefix drops the hop-by-hop ones before the
+// backend, so only their names are left. It applies to every client, a program configured with a proxy being the
+// one that leaks them (wget sends Proxy-Connection inside the tunnel).
+func (s *scorer) proxyHeaders() {
+	var found []string
+	for n := range strings.SplitSeq(s.tx("Header-Order"), ",") {
+		n = strings.ToLower(strings.TrimSpace(n))
+		if slices.Contains(proxyHeaderNames, n) && !slices.Contains(found, n) {
+			found = append(found, n)
+		}
+	}
+	if len(found) == 0 {
+		return
+	}
+	r := scoreResult{
+		ID: "HTTP-PROXYHDR", Family: famHTTP, Name: "Cabeçalho de proxy", Value: strings.Join(found, ", "), Expected: "nenhum",
+		Weight: 30, State: stContradiction, Points: 30,
+		Reason: "Cabeçalho que um cliente só envia a um proxy, ou que um proxy acrescenta: o acesso passa por um proxy.",
+		Benign: "Proxy de empresa; CDN ou proxy reverso na frente do Traefix (Via).",
+	}
+	if slices.Contains(found, "proxy-authorization") {
+		r.Reason += " O Proxy-Authorization entrega ao site a credencial do proxy."
+	}
+	s.add(&r)
+}
+
 func (s *scorer) httpCount(names []string) {
 	if names == nil {
 		s.unknown("HTTP-COUNT", famHTTP, "Quantidade de cabeçalhos", 20, "Sem X-Traefix-Header-Order.")
@@ -1121,7 +1154,7 @@ func (s *scorer) tcpRules(m *netMatch) {
 		s.unknown("TCP-OS", famTCP, "Sistema pela pilha TCP", 20, "Sem o SYN (opção tcp desligada ou HTTP/3).")
 	}
 
-	s.tcpTTL(t["ttl_init"], mismatch, m)
+	s.tcpTTL(t["ttl_init"], synStack(win, opts), mismatch, m)
 
 	if hops, ok := atoi(t["hops"]); ok && s.browser && hops <= 2 {
 		s.add(&scoreResult{
@@ -1160,7 +1193,7 @@ func (s *scorer) tcpOS(win, opts string, m *netMatch) bool {
 	return mismatch
 }
 
-func (s *scorer) tcpTTL(ttlInit string, mismatch bool, m *netMatch) {
+func (s *scorer) tcpTTL(ttlInit, syn string, mismatch bool, m *netMatch) {
 	stack := osStack(s.c.OS)
 	if ttlInit == "" || !s.browser || stack == "" {
 		return
@@ -1176,6 +1209,11 @@ func (s *scorer) tcpTTL(ttlInit string, mismatch bool, m *netMatch) {
 		r.State, r.Reason = stNormal, "TTL do "+m.Relay+"."
 	case mismatch:
 		r.State, r.Reason = stNormal, "Mesma causa do sistema pela pilha TCP: não conta duas vezes."
+	case ttlInit == ttlRewritten && syn != "":
+		// None of the cataloged client stacks starts at 255: the SYN is the client's, the TTL is not.
+		r.State, r.Points = stContradiction, 10
+		r.Reason = "TTL 255 num SYN de " + stackNames[syn] + ": reescrito no caminho por um equipamento de rede (middlebox)."
+		r.Benign = "Roteador ou firewall do provedor que reescreve o TTL."
 	default:
 		r.State, r.Points = stContradiction, 10
 		r.Reason = "TTL inicial de outro sistema que o do User-Agent."
@@ -1192,6 +1230,28 @@ const (
 	relayFirstMicros = 5_000
 )
 
+// Thresholds of the paired clause of TIME-RELAY, from the measures of 2026-12-05 (eight clients through Squid and
+// go-xproxy, nine exit addresses). The delay of a relay is its round trip to the client, whatever the distance from
+// its exit to the server: with the exit more than about 80 ms away, that delay falls under relayGapFrac of the TCP
+// round trip and the rule above stays silent. Both rtt_gap and est_to_first carry that same round trip, and they
+// stayed within 3.1 ms of each other in every relayed sample.
+const (
+	relayPairFirstMicros = 10_000
+	relayPairDiffMicros  = 5_000
+)
+
+// Thresholds of TIME-HANDSHAKE, from the same measures: through go-xproxy the handshake sample exceeded the minimum
+// round trip by 19 to 43 ms on every connection, against 5.1 ms at most on the direct, Squid and kernel-mode ones.
+const (
+	handshakeExcessMicros = 12_000
+	handshakeExcessFrac   = 0.1
+)
+
+// observedPoints is what a rule under observation weighs. The paired clause of TIME-RELAY and TIME-HANDSHAKE were
+// measured from one client on one access network: until they are checked against direct traffic on mobile and
+// high-latency links, they show on the page without moving the index nor the role.
+const observedPoints = 5
+
 // timeRules looks for a proxy or SOCKS between the client and the Traefix. The TCP handshake ends at whoever opened
 // the TCP connection, the TLS round trip goes up to the browser: through a relay, the TLS round trip exceeds the
 // TCP one by the distance from the relay to the client (rtt_gap_us), and the first byte of the ClientHello comes one
@@ -1199,6 +1259,12 @@ const (
 // after it. A direct client sends the ClientHello right after the ACK. It reports whether the relay is confirmed.
 func (s *scorer) timeRules(m *netMatch) bool {
 	t := kv(s.tx("Timing"))
+	confirmed := s.timeRelay(t, m)
+	s.timeHandshake(t, m)
+	return confirmed
+}
+
+func (s *scorer) timeRelay(t map[string]string, m *netMatch) bool {
 	gap, ok1 := atoi(t["rtt_gap_us"])
 	rtt, ok2 := atoi(t["tcp_rtt_us"])
 	if !ok1 || !ok2 {
@@ -1217,22 +1283,73 @@ func (s *scorer) timeRules(m *netMatch) bool {
 		Expected: "diferença perto de 0 e ClientHello em até 5 ms", Weight: 60, State: stIdeal,
 	}
 	slowTLS := gap > relayGapMicros && float64(gap) > relayGapFrac*float64(rtt)
+	paired := okEst && relayPaired(gap, est)
 	confirmed := false
 	switch {
-	case !slowTLS:
+	case !slowTLS && !paired:
 	case m.Relay != "":
 		r.State, r.Reason = stNormal, "Atraso do "+m.Relay+", relay de privacidade da Apple: não conta."
-	case okEst && est > relayFirstMicros:
+	case slowTLS && okEst && est > relayFirstMicros:
 		r.State, r.Points, confirmed = stContradiction, 60, true
 		r.Reason = "O TLS levou " + msText(gap) + " a mais que o TCP e o ClientHello chegou " + msText(est) +
 			" depois do ACK: quem abriu o TCP não é o navegador. Proxy ou SOCKS no caminho, recurso comum para contornar limites por IP."
 		r.Benign = "VPN corporativa ou proxy de empresa; Wi-Fi com pico de atraso na mesma conexão (raro com os dois sinais juntos)."
+	case paired:
+		r.State, r.Points = stAtypical, observedPoints
+		r.Reason = "O TLS levou " + msText(gap) + " a mais que o TCP e o ClientHello chegou " + msText(est) +
+			" depois do ACK: dois atrasos iguais, como a volta entre um proxy e o cliente quando a saída do proxy fica longe do servidor." +
+			" Em observação: o limiar ainda não foi conferido com acessos diretos de alta latência, por isso pesa pouco e não muda o papel."
+		r.Benign = "Rede móvel ou satélite que atrase o ClientHello e o TLS na mesma medida."
 	default:
 		r.State, r.Points = stAtypical, 5
 		r.Reason = "O TLS demorou, mas o ClientHello chegou logo após o ACK: mais provável um dispositivo lento ou Wi-Fi que um proxy."
 	}
 	s.add(&r)
 	return confirmed
+}
+
+// relayPaired tells whether the TLS round trip and the first byte carry the same delay.
+func relayPaired(gap, est int) bool {
+	return gap > relayGapMicros && est > relayPairFirstMicros && max(gap-est, est-gap) < relayPairDiffMicros
+}
+
+// timeHandshake compares the round trip of the TCP handshake with the smallest one the kernel measured on the
+// connection. A direct client answers the SYN-ACK at once, so the two are the same path. A proxy that holds the ACK
+// of the handshake until the client sends data (TCP_DEFER_ACCEPT, which hides the wait TIME-RELAY looks for) makes
+// the handshake sample cover client, proxy and server, while the data is acknowledged by the proxy alone.
+func (s *scorer) timeHandshake(t map[string]string, m *netMatch) {
+	tr := kv(s.tx("Transport"))
+	hs, ok1 := atoi(t["tcp_rtt_us"])
+	low, ok2 := atoi(tr["rtt_min_us"])
+	if !ok1 || !ok2 || low <= 0 || tr["proto"] != protoTCP {
+		return
+	}
+
+	excess := hs - low
+	r := scoreResult{
+		ID: idTimeHandshake, Family: famTime, Name: "Handshake mais lento que os dados",
+		Value:    "handshake " + msText(hs) + "; menor volta dos dados " + msText(low),
+		Expected: "iguais", Weight: observedPoints, State: stIdeal,
+	}
+	retrans, _ := atoi(tr["retrans"])
+	switch {
+	case excess <= handshakeExcessMicros || float64(excess) <= handshakeExcessFrac*float64(low):
+	case retrans > 0:
+		// A retransmitted SYN-ACK adds its timer to the handshake sample.
+		r.State, r.Reason = stNormal, "Houve reenvio nesta conexão: a amostra do handshake não serve de comparação."
+	case m.Relay != "":
+		r.State, r.Reason = stNormal, "Atraso do "+m.Relay+", relay de privacidade da Apple: não conta."
+	default:
+		r.State, r.Points = stAtypical, observedPoints
+		r.Reason = "A volta do handshake TCP levou " + msText(excess) + " a mais que a menor volta dos dados: o ACK do handshake veio de mais longe" +
+			" que os ACKs seguintes, como num proxy que segura o ACK até o cliente enviar o ClientHello."
+		if est, ok := atoi(t["est_to_first_us"]); ok && est <= 0 {
+			r.Reason += " O ACK chegou junto com o ClientHello."
+		}
+		r.Reason += " Em observação: o limiar ainda não foi conferido em rede móvel, por isso pesa pouco e não muda o papel."
+		r.Benign = "Variação da rede no instante do handshake (4G, Wi-Fi em economia de energia)."
+	}
+	s.add(&r)
 }
 
 // noRelief zeroes the negative points, appending why to the reason.

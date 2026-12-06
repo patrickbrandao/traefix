@@ -57,6 +57,10 @@ const (
 	greaseName  = "GREASE"
 	tls13Short  = "1.3"
 	nameWindows = "Windows"
+
+	// ttlRewritten is the initial TTL of network equipment, which no consumer system uses: on the SYN of one, a
+	// device of the path rewrote it.
+	ttlRewritten = "255"
 )
 
 // mtuRuler is the grade of an MTU (CRITERIA.md, "MTU estimado"), interpolated between the points.
@@ -512,7 +516,7 @@ func ttlFamily(ttlInit string) string {
 		return "Linux, Android, macOS ou iOS"
 	case "128":
 		return nameWindows
-	case "255":
+	case ttlRewritten:
 		return "equipamento de rede ou Unix"
 	case "32":
 		return "sistema antigo"
@@ -521,8 +525,13 @@ func ttlFamily(ttlInit string) string {
 }
 
 func deriveOS(p *pairs, t map[string]string, c *clientClaim) {
-	p.add("os.ttl_family", ttlFamily(t["ttl_init"]))
 	stack := synStack(t["syn_win"], t["syn_opts"])
+	if t["ttl_init"] == ttlRewritten && stack != "" {
+		// None of the cataloged client stacks starts at 255: the SYN is the client's, the TTL is not.
+		p.add("os.ttl_family", "TTL reescrito no caminho por equipamento de rede")
+	} else {
+		p.add("os.ttl_family", ttlFamily(t["ttl_init"]))
+	}
 	p.add("os.tcp_stack", stackNames[stack])
 	claimed := osStack(c.OS)
 	p.add("os.user_agent", c.OS)

@@ -60,9 +60,11 @@ em português do Brasil. A aba ativa fica no fragmento (`#tecnico`, `#links`).
    cada um com o horário UTC em microssegundos (`accepted` do `X-Traefix-Transport` mais os tempos do
    `X-Traefix-Timing`), a distância desde o SYN e a diferença para o marco anterior; barra proporcional; volta TCP,
    volta TLS, diferença e atraso do primeiro byte com os limiares; tempos do navegador (Navigation Timing) só para
-   comparação; diagnóstico "Conexão direta", "Indício fraco", "Proxy ou SOCKS no caminho" ou "Relay de
-   privacidade" pela regra TIME-RELAY ([SCORE.md](SCORE.md) §4.5). Em HTTP/3, o Initial, o fim do handshake QUIC e
-   a requisição.
+   comparação; diagnóstico "Conexão direta", "Indício fraco", "Indício de proxy (em observação)", "Proxy ou SOCKS
+   no caminho" ou "Relay de privacidade" pela regra TIME-RELAY ([SCORE.md](SCORE.md) §4.5). Com `rtt_min_us`, a
+   menor volta dos dados e a sua diferença para a volta do handshake, com o limiar da regra TIME-HANDSHAKE, que
+   também leva ao diagnóstico "Indício de proxy (em observação)" quando o TIME-RELAY nada acusa. Em HTTP/3, o
+   Initial, o fim do handshake QUIC e a requisição.
    Na tabela da pontuação, a regra TIME-RELAY mostra embaixo uma barra com a duração de cada parte (handshake TCP,
    ACK → ClientHello, ClientHello → resposta, volta TLS, fim do handshake → requisição). O que denuncia proxy fica
    em vermelho: a espera do ClientHello acima de 5 ms e o que a volta TLS passou da volta TCP; com só um dos dois
@@ -80,8 +82,10 @@ em português do Brasil. A aba ativa fica no fragmento (`#tecnico`, `#links`).
    90–95, 1340 = 0) e a régua desenhada. Não entra na pontuação de automação.
 7. **Seu navegador e dispositivo**: navegador, sistema, dispositivo/modelo, arquitetura, idiomas, fuso,
    tela, janela, tema, toque, núcleos, memória, GPU (WebGL), cookies. A latência é a do caminho
-   (`rtt_min_us`, `tcp_rtt_us`…), não o RTT suavizado.
-8. **Avaliação TCP/IP**: latência, MTU estimado, escala de janela, SACK, timestamps, ECN, saltos, DF, opções IP,
+   (`rtt_min_us`, `tcp_rtt_us`…), não o RTT suavizado. Em TCP com `rtt_min_us`, o cartão "Sua conexão" mostra as
+   duas voltas, "nos dados" (`rtt_min_us`) e "no handshake" (`tcp_rtt_us`): um proxy que segura o ACK do handshake
+   deixa a segunda maior.
+8. **Avaliação TCP/IP**: latência, latência do handshake, MTU estimado, escala de janela, SACK, timestamps, ECN, saltos, DF, opções IP,
    DSCP e reenvios, com `OK` / `Info` / `Atenção` / `Alerta` pelos critérios de
    [CRITERIA.md](CRITERIA.md). A maior parte é `Info`: descreve o sistema, não a qualidade.
 9. **Sinais** (`OK` / `Atenção` / `Alerta`), coerência entre o que o navegador diz e o que a conexão

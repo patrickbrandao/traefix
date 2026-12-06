@@ -335,9 +335,16 @@
     switch (String(ttlInit)) {
       case '64': return 'Linux, Android, macOS ou iOS';
       case '128': return 'Windows';
-      case '255': return 'equipamento de rede ou Unix';
+      // The server knows whether the SYN is the one of a consumer system, whose TTL a device of the path rewrote.
+      case '255': return derivedValue('os.ttl_family') || 'equipamento de rede ou Unix';
       case '32': return 'sistema antigo';
     }
+    return undefined;
+  }
+
+  function derivedValue(key) {
+    var l = data.derived || [];
+    for (var i = 0; i < l.length; i++) if (l[i].key === key) return l[i].value;
     return undefined;
   }
 
@@ -491,8 +498,38 @@
 
   // ---------- connection timeline ----------
 
-  // Same thresholds as TIME-RELAY in score.go (measures of finger-sniffer, task 313).
-  var RELAY = { gap: 10000, frac: 0.3, first: 5000 };
+  // Same thresholds as TIME-RELAY and TIME-HANDSHAKE in score.go.
+  var RELAY = { gap: 10000, frac: 0.3, first: 5000, pairFirst: 10000, pairDiff: 5000 };
+  var HANDSHAKE = { excess: 12000, frac: 0.1 };
+
+  // relaySignal tells which clause of TIME-RELAY the times meet. slow: the TLS round trip exceeds the TCP one.
+  // paired: the TLS round trip and the first byte carry the same delay, which is what a relay leaves when its exit
+  // is far from the server (under observation, low weight). confirmed: the clause that gives the points.
+  function relaySignal(gap, rtt, est) {
+    var slow = gap !== undefined && rtt !== undefined && gap > RELAY.gap && gap > RELAY.frac * rtt;
+    var paired = gap !== undefined && est !== undefined && gap > RELAY.gap && est > RELAY.pairFirst && Math.abs(gap - est) < RELAY.pairDiff;
+    return { slow: slow, paired: paired, any: slow || paired, confirmed: slow && est !== undefined && est > RELAY.first };
+  }
+
+  function privateRelay() {
+    return data.score && data.score.network && data.score.network.relay;
+  }
+
+  // handshakeExcess compares the round trip of the TCP handshake with the smallest one of the connection, as
+  // TIME-HANDSHAKE does: a proxy that holds the ACK of the handshake makes the first one longer.
+  function handshakeExcess() {
+    if (transport.proto !== 'tcp') return null;
+    var hs = num(timing.tcp_rtt_us), low = num(transport.rtt_min_us);
+    if (hs === undefined || !(low > 0)) return null;
+    var d = hs - low;
+    var over = d > HANDSHAKE.excess && d > HANDSHAKE.frac * low && !(num(transport.retrans) > 0) && !privateRelay();
+    return { hs: hs, low: low, us: d, over: over };
+  }
+
+  function handshakeText(he) {
+    return 'A abertura da conexão levou ' + msUs(he.us) + ' a mais que a menor volta dos dados (' + msUs(he.hs) + ' contra ' + msUs(he.low) +
+      '): o ACK do handshake veio de mais longe que os seguintes, como num proxy que segura o ACK até o cliente enviar dados. Regra em observação: pode ser variação da rede (4G, Wi-Fi) e pesa pouco na pontuação.';
+  }
 
   // relayVerdict reads the timing of the connection: through a proxy or SOCKS, the TLS round trip exceeds the TCP
   // one (the TCP ends at the proxy) and the ClientHello comes one proxy round trip after the ACK.
@@ -502,12 +539,17 @@
     }
     var gap = num(timing.rtt_gap_us), rtt = num(timing.tcp_rtt_us), est = num(timing.est_to_first_us);
     if (gap === undefined || rtt === undefined) return null;
-    var relay = data.score && data.score.network && data.score.network.relay;
-    var slow = gap > RELAY.gap && gap > RELAY.frac * rtt;
-    if (!slow) return { cls: 'ok', state: 'direct', title: 'Conexão direta', text: 'Sem sinal de proxy ou SOCKS: o TLS levou o mesmo que o TCP' + (est !== undefined ? ' e o ClientHello chegou ' + msUs(est) + ' após o ACK.' : '.') };
+    var relay = privateRelay();
+    var sig = relaySignal(gap, rtt, est);
+    var he = handshakeExcess();
+    if (!sig.any && he && he.over) return { cls: 'warn', state: 'observed', title: 'Indício de proxy (em observação)', text: handshakeText(he) };
+    if (!sig.any) return { cls: 'ok', state: 'direct', title: 'Conexão direta', text: 'Sem sinal de proxy ou SOCKS: o TLS levou o mesmo que o TCP' + (est !== undefined ? ' e o ClientHello chegou ' + msUs(est) + ' após o ACK.' : '.') };
     if (relay) return { cls: 'info', state: 'relay', title: 'Relay de privacidade', text: 'Atraso do ' + relay + ' (relay de privacidade da Apple): não conta como proxy.' };
-    if (est !== undefined && est > RELAY.first) {
+    if (sig.confirmed) {
       return { cls: 'bad', state: 'proxy', title: 'Proxy ou SOCKS no caminho', text: 'Proxy ou SOCKS no caminho: o TLS levou ' + msUs(gap) + ' a mais que o TCP e o ClientHello chegou ' + msUs(est) + ' depois do ACK. Quem abriu o TCP não foi o seu navegador.' };
+    }
+    if (sig.paired) {
+      return { cls: 'warn', state: 'observed', title: 'Indício de proxy (em observação)', text: 'O TLS levou ' + msUs(gap) + ' a mais que o TCP e o ClientHello chegou ' + msUs(est) + ' depois do ACK: dois atrasos iguais, como a volta entre um proxy e o cliente quando a saída do proxy fica longe do servidor. Regra em observação: rede móvel ou satélite pode dar o mesmo, e pesa pouco na pontuação.' };
     }
     return { cls: 'warn', state: 'slow', title: 'Indício fraco', text: 'O TLS levou ' + msUs(gap) + ' a mais que o TCP, mas o ClientHello chegou logo após o ACK: mais provável Wi-Fi ou dispositivo lento que um proxy.' };
   }
@@ -564,8 +606,8 @@
       if (ch !== undefined && srv !== undefined) {
         at(est + ch + srv, 'Resposta do servidor', 'ServerHello até o Finished do servidor, enviados.', 'srv');
         var gapUs = num(timing.rtt_gap_us);
-        var slowTLS = gapUs !== undefined && rtt !== undefined && gapUs > RELAY.gap && gapUs > RELAY.frac * rtt;
-        if (tr !== undefined) at(est + ch + srv + tr, 'Finished do cliente', 'Resposta do navegador: fecha a volta TLS, que vai até o navegador.', slowTLS ? (est > RELAY.first ? 'hot' : 'warm') : 'tls');
+        var sig = relaySignal(gapUs, rtt, est);
+        if (tr !== undefined) at(est + ch + srv + tr, 'Finished do cliente', 'Resposta do navegador: fecha a volta TLS, que vai até o navegador.', sig.any ? (sig.confirmed ? 'hot' : 'warm') : 'tls');
       }
       if (tlsUs !== undefined) at(est + tlsUs, 'Handshake TLS concluído', 'Conexão cifrada pronta.', 'hs');
     }
@@ -658,6 +700,11 @@
         ['Diferença TLS − TCP', timing.rtt_gap_us !== undefined ? msUs(num(timing.rtt_gap_us)) + ' (limiar: > 10 ms e > 30% da volta TCP)' : undefined],
         ['ACK → primeiro byte', timing.est_to_first_us !== undefined ? msUs(num(timing.est_to_first_us)) + ' (limiar: > 5 ms)' : undefined]
       ];
+      var he = handshakeExcess();
+      if (he) {
+        rows.push(['Menor volta dos dados (RTT mínimo)', msUs(he.low)]);
+        rows.push(['Handshake − menor volta dos dados', msUs(he.us) + ' (limiar: > 12 ms e > 10% da menor volta)']);
+      }
     } else {
       rows = [['Volta QUIC (mínima)', timing.quic_min_rtt_us ? msUs(num(timing.quic_min_rtt_us)) : undefined]];
     }
@@ -770,6 +817,11 @@
       else if (m < 80) add('ok', 'Latência', ms(rtt), 'Boa para qualquer uso.');
       else if (m < 300) add('info', 'Latência', ms(rtt), 'Depende da distância até o servidor (no Brasil): normal se você estiver longe; perto, pode indicar Wi-Fi ou rede congestionada.');
       else add('warn', 'Latência', ms(rtt), 'Alta: chamadas e jogos sofrem. Comum em satélite geoestacionário.');
+    }
+    var he = handshakeExcess();
+    if (he) {
+      if (he.over) add('warn', 'Latência do handshake', ms(he.hs), handshakeText(he));
+      else add('info', 'Latência do handshake', ms(he.hs), 'A abertura da conexão levou o mesmo que a menor volta dos dados: quem abriu a conexão é quem responde por ela.');
     }
 
     var mt = mtuEstimate();
@@ -1024,9 +1076,10 @@
     var rtt = num(timing.tcp_rtt_us), est = num(timing.est_to_first_us), ch = num(timing.ch_us), srv = num(timing.srv_us);
     var tr = num(timing.tls_rtt_us), gap = num(timing.rtt_gap_us), tlsUs = num(timing.tls_us), rq = num(timing.req_us);
     if (rtt === undefined || est === undefined || tr === undefined || gap === undefined) return null;
-    var slow = gap > RELAY.gap && gap > RELAY.frac * rtt;
+    var sig = relaySignal(gap, rtt, est);
+    var slow = sig.any;
     var late = est > RELAY.first;
-    var hot = slow && late ? 'bad' : 'orange';
+    var hot = sig.confirmed ? 'bad' : 'orange';
     var parts = [{ name: 'Handshake TCP (SYN → ACK)', us: rtt, cls: 'tcp' }];
     parts.push({
       name: 'ACK → ClientHello', us: Math.max(est, 0), cls: late ? hot : 'n1', mark: late,
@@ -1160,6 +1213,10 @@
     var ip = tx('Src-Ip') || hdr('X-Real-Ip') || (hdr('X-Forwarded-For') || '').split(',')[0].trim() || hostOf(data.remoteAddr);
     var os = osName(b);
     var rtt = ms(pathRTT());
+    // The minimum is the round trip of the data; the handshake sample goes beside it, the two differ when
+    // whoever answered the SYN-ACK is not who acknowledges the data.
+    var he = handshakeExcess();
+    if (rtt && he) rtt += ' nos dados · ' + ms(he.hs) + ' no handshake';
 
     root.appendChild(el('div', { 'class': 'card hero' }, [
       el('div', null, [el('div', { 'class': 'label', text: 'Seu IP' }), el('div', { 'class': 'value', text: ip || '?' })]),
