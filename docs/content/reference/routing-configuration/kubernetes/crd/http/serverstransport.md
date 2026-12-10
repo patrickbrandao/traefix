@@ -94,6 +94,7 @@ spec:
 
     With the standard proxy, the read deadline also applies while the connection is idle in the connection pool or upgraded (e.g. WebSocket): an idle or upgraded connection with no traffic for `readTimeout` is closed.
     With [FastProxy](../../../../install-configuration/experimental/fastproxy.md), the timeouts only apply while a request is being written or a response is being read, and do not apply to upgraded connections.
+| <a id="opt-serverstransport-curvePreferences" href="#opt-serverstransport-curvePreferences" title="#opt-serverstransport-curvePreferences">`serverstransport.`<br />`curvePreferences`</a> | Defines the key exchanges to offer when contacting backend servers, with the same values as the [TLS options `curvePreferences`](../../../http/tls/tls-options.md#curve-preferences).<br />The connections to a server that supports none of the listed key exchanges fail.<br />To only allow post-quantum key exchanges, also set `minVersion` to `VersionTLS13`. Otherwise, Traefik logs a warning. |  | No |
 
 !!! note "CA Secret"
     The CA secret must contain a base64 encoded certificate under either a tls.ca or a ca.crt key.

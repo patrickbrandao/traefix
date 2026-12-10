@@ -356,7 +356,7 @@ func setupServer(staticConfiguration *static.Configuration, rotateTraefikLog fun
 		log.Info().Msg("Successfully obtained SPIFFE SVID.")
 	}
 
-	transportManager := service.NewTransportManager(spiffeX509Source)
+	transportManager := service.NewTransportManager(spiffeX509Source, staticConfiguration.Core != nil && staticConfiguration.Core.StrictHTTPServersTransport)
 
 	var proxyBuilder service.ProxyBuilder = httputil.NewProxyBuilder(transportManager, semConvMetricRegistry)
 	if staticConfiguration.Experimental != nil && staticConfiguration.Experimental.FastProxy != nil {

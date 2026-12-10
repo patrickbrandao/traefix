@@ -34,7 +34,7 @@ func TestFingerprintMatchers_entryPoint(t *testing.T) {
 		},
 	})
 
-	transportManager := service.NewTransportManager(nil)
+	transportManager := service.NewTransportManager(nil, false)
 	transportManager.Update(map[string]*dynamic.ServersTransport{"default@internal": {}})
 	serviceManager := service.NewManager(rtConf.Services, nil, nil, transportManager, proxyBuilderMock{})
 	middlewaresBuilder := middleware.NewBuilder(rtConf.Middlewares, serviceManager, nil)
