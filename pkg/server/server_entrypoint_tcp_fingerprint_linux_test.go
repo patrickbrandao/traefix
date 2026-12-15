@@ -64,10 +64,10 @@ func TestFingerprintEntryPoint_tcp(t *testing.T) {
 				ForwardedHeaders: &static.ForwardedHeaders{},
 				HTTP2:            &static.HTTP2Config{},
 				Fingerprint:      fp,
-			}, nil, nil)
+			}, nil, nil, nil)
 			require.NoError(t, err)
 
-			router, err := tcprouter.NewRouter(nil)
+			router, err := tcprouter.NewRouter(nil, "", nil)
 			require.NoError(t, err)
 			router.SetHTTPHandler(http.HandlerFunc(echoFingerprintHeaders))
 

@@ -84,7 +84,7 @@ func TestBuildHTTPServiceTracingSpans(t *testing.T) {
 				"test@file": {
 					Service: &dynamic.Service{LoadBalancer: &dynamic.ServersLoadBalancer{Servers: test.servers}},
 				},
-			}, middleware.NewObservabilityMgr(static.Configuration{}, registry, nil, nil, nil, nil, nil), nil, &transportManagerMock{}, httputil.NewProxyBuilder(&transportManagerMock{}, nil))
+			}, middleware.NewObservabilityMgr(static.Configuration{}, registry, nil, nil, nil, nil, nil, nil), nil, &transportManagerMock{}, httputil.NewProxyBuilder(&transportManagerMock{}, nil))
 
 			handler, err := manager.BuildHTTP(t.Context(), "test@file")
 			require.NoError(t, err)
@@ -133,7 +133,7 @@ func TestLoadBalancerServiceMetrics(t *testing.T) {
 				Servers: []dynamic.Server{{URL: backend.URL}},
 			}},
 		},
-	}, middleware.NewObservabilityMgr(static.Configuration{}, registry, nil, nil, nil, nil, nil), nil, &transportManagerMock{}, httputil.NewProxyBuilder(&transportManagerMock{}, nil))
+	}, middleware.NewObservabilityMgr(static.Configuration{}, registry, nil, nil, nil, nil, nil, nil), nil, &transportManagerMock{}, httputil.NewProxyBuilder(&transportManagerMock{}, nil))
 
 	for _, test := range []struct {
 		name string

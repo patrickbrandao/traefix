@@ -98,9 +98,10 @@ type Configuration struct {
 	Metrics *otypes.Metrics `description:"Enable a metrics exporter." json:"metrics,omitempty" toml:"metrics,omitempty" yaml:"metrics,omitempty" export:"true"`
 	Ping    *ping.Handler   `description:"Enable ping." json:"ping,omitempty" toml:"ping,omitempty" yaml:"ping,omitempty" label:"allowEmpty" file:"allowEmpty" export:"true"`
 
-	Log       *otypes.TraefikLog `description:"Traefik log settings." json:"log,omitempty" toml:"log,omitempty" yaml:"log,omitempty" label:"allowEmpty" file:"allowEmpty" export:"true"`
-	AccessLog *otypes.AccessLog  `description:"Access log settings." json:"accessLog,omitempty" toml:"accessLog,omitempty" yaml:"accessLog,omitempty" label:"allowEmpty" file:"allowEmpty" export:"true"`
-	Tracing   *Tracing           `description:"Tracing configuration." json:"tracing,omitempty" toml:"tracing,omitempty" yaml:"tracing,omitempty" label:"allowEmpty" file:"allowEmpty" export:"true"`
+	Log          *otypes.TraefikLog   `description:"Traefik log settings." json:"log,omitempty" toml:"log,omitempty" yaml:"log,omitempty" label:"allowEmpty" file:"allowEmpty" export:"true"`
+	AccessLog    *otypes.AccessLog    `description:"Access log settings." json:"accessLog,omitempty" toml:"accessLog,omitempty" yaml:"accessLog,omitempty" label:"allowEmpty" file:"allowEmpty" export:"true"`
+	TCPAccessLog *otypes.TCPAccessLog `description:"TCP access log settings." json:"tcpAccessLog,omitempty" toml:"tcpAccessLog,omitempty" yaml:"tcpAccessLog,omitempty" label:"allowEmpty" file:"allowEmpty" export:"true"`
+	Tracing      *Tracing             `description:"Tracing configuration." json:"tracing,omitempty" toml:"tracing,omitempty" yaml:"tracing,omitempty" label:"allowEmpty" file:"allowEmpty" export:"true"`
 
 	HostResolver *types.HostResolverConfig `description:"Enable CNAME Flattening." json:"hostResolver,omitempty" toml:"hostResolver,omitempty" yaml:"hostResolver,omitempty" label:"allowEmpty" file:"allowEmpty" export:"true"`
 
@@ -615,6 +616,16 @@ func (c *Configuration) ValidateConfiguration() error {
 	if c.AccessLog != nil {
 		if c.AccessLog.SampleRate < 0 || c.AccessLog.SampleRate > 1 {
 			return errors.New("access logs: sampleRate must be between 0.0 and 1.0")
+		}
+	}
+
+	if c.TCPAccessLog != nil && c.TCPAccessLog.OTLP != nil {
+		if c.Experimental == nil || !c.Experimental.OTLPLogs {
+			return errors.New("the experimental OTLPLogs feature must be enabled to use OTLP TCP access logging")
+		}
+
+		if c.TCPAccessLog.OTLP.GRPC != nil && c.TCPAccessLog.OTLP.GRPC.TLS != nil && c.TCPAccessLog.OTLP.GRPC.Insecure {
+			return errors.New("TCP access logs OTLP GRPC: TLS and Insecure options are mutually exclusive")
 		}
 	}
 

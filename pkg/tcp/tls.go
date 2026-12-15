@@ -3,6 +3,7 @@ package tcp
 import (
 	"context"
 	"crypto/tls"
+	"net"
 	"sync"
 	"time"
 )
@@ -12,6 +13,11 @@ type TLSConn struct {
 	WriteCloser
 
 	TLSOptionsName string
+}
+
+// Unwrap returns the wrapped connection.
+func (t TLSConn) Unwrap() net.Conn {
+	return t.WriteCloser
 }
 
 // TLSHandler handles TLS connections.

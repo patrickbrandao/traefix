@@ -75,7 +75,7 @@ func TestFingerprintExport_schema(t *testing.T) {
 		HTTP2:            &static.HTTP2Config{},
 		HTTP3:            &static.HTTP3Config{},
 		Fingerprint:      fp,
-	}, nil, nil)
+	}, nil, nil, nil)
 	require.NoError(t, err)
 
 	certContent, err := localhostCert.Read()
@@ -85,7 +85,7 @@ func TestFingerprintExport_schema(t *testing.T) {
 	tlsCert, err := tls.X509KeyPair(certContent, keyContent)
 	require.NoError(t, err)
 
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 	router.AddHTTPTLSConfig("example.com", &tls.Config{Certificates: []tls.Certificate{tlsCert}, NextProtos: []string{"h2", "http/1.1"}}, traefiktls.DefaultTLSConfigName)
 	router.SetHTTPSHandler(http.HandlerFunc(echoFingerprintHeaders), nil)

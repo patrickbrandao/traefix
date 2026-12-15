@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"github.com/traefik/traefik/v3/pkg/config/dynamic"
 	"github.com/traefik/traefik/v3/pkg/config/runtime"
+	"github.com/traefik/traefik/v3/pkg/middlewares/tcp/accesslog"
 	metricsMiddle "github.com/traefik/traefik/v3/pkg/middlewares/tcp/metrics"
 	"github.com/traefik/traefik/v3/pkg/muxer"
 	httpmuxer "github.com/traefik/traefik/v3/pkg/muxer/http"
@@ -19,6 +21,7 @@ import (
 	"github.com/traefik/traefik/v3/pkg/server/middleware"
 	"github.com/traefik/traefik/v3/pkg/server/provider"
 	tcpservice "github.com/traefik/traefik/v3/pkg/server/service/tcp"
+	"github.com/traefik/traefik/v3/pkg/server/tcpaccesslog"
 	"github.com/traefik/traefik/v3/pkg/tcp"
 	traefiktls "github.com/traefik/traefik/v3/pkg/tls"
 )
@@ -109,7 +112,7 @@ func (m *Manager) getHTTPRouters(ctx context.Context, entryPoints []string, tls 
 
 func (m *Manager) buildEntryPointHandler(ctx context.Context, entryPointName string, configs map[string]*runtime.TCPRouterInfo, configsHTTP map[string]*runtime.RouterInfo, handlerHTTP, handlerHTTPS http.Handler) (*Router, error) {
 	// Build a new Router.
-	router, err := NewRouter(m.providersPrecedence)
+	router, err := NewRouter(m.providersPrecedence, entryPointName, m.observabilityMgr.TCPAccessLogger())
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +332,13 @@ func (m *Manager) addTCPHandlers(ctx context.Context, entryPointName string, con
 
 			logger.Debug().Msgf("Adding special TLS closing route for %q because broken TLS options %s", routerConfig.Rule, tlsOptionsName)
 
-			if err := router.muxerTCPTLS.AddRoute(routerConfig.Rule, routerConfig.RuleSyntax, routerConfig.Priority, providerName(routerName), &brokenTLSRouter{}); err != nil {
+			brokenRouter := &brokenTLSRouter{
+				accessLogger:   router.accessLogger,
+				entryPointName: entryPointName,
+				tcpRouterName:  routerName,
+			}
+
+			if err := router.muxerTCPTLS.AddRoute(routerConfig.Rule, routerConfig.RuleSyntax, routerConfig.Priority, providerName(routerName), brokenRouter); err != nil {
 				routerConfig.AddError(err, true)
 				logger.Error().Err(err).Send()
 			}
@@ -395,6 +404,11 @@ func (m *Manager) buildTCPHandler(ctx context.Context, entryPointName, routerNam
 	qualifiedService := provider.GetQualifiedName(ctx, router.Service)
 	metricsHandler := metricsMiddle.RouterMetricsHandler(ctx, m.observabilityMgr.MetricsRegistry(), entryPointName, routerName, qualifiedService, router.TLS)
 
+	// The access log middleware is idempotent if the TCP access logs are disabled.
+	// It comes after the metrics middleware, which does not detect the TLS connections it would wrap,
+	// and before the router middlewares, to log the connections they reject.
+	accessLogHandler := accesslog.WrapHandler(ctx, m.observabilityMgr.TCPAccessLogger(), entryPointName, routerName, qualifiedService, tlsMode(router.TLS))
+
 	mHandler := m.middlewaresBuilder.BuildChain(ctx, router.Middlewares)
 
 	handler, err := m.buildMiddlewaresAndService(ctx, mHandler, sHandler)
@@ -402,7 +416,19 @@ func (m *Manager) buildTCPHandler(ctx context.Context, entryPointName, routerNam
 		return nil, err
 	}
 
-	return tcp.NewChain(metricsHandler).Then(handler)
+	return tcp.NewChain(metricsHandler, accessLogHandler).Then(handler)
+}
+
+// tlsMode returns the TCP access log TLS mode of a router with the given TLS configuration.
+func tlsMode(tlsConfig *dynamic.RouterTCPTLSConfig) string {
+	switch {
+	case tlsConfig == nil:
+		return tcpaccesslog.TLSModeNone
+	case tlsConfig.Passthrough:
+		return tcpaccesslog.TLSModePassthrough
+	default:
+		return tcpaccesslog.TLSModeTerminated
+	}
 }
 
 func providerName(routerName string) string {

@@ -98,10 +98,10 @@ func TestFingerprintEntryPoint_timing(t *testing.T) {
 		ForwardedHeaders: &static.ForwardedHeaders{},
 		HTTP2:            &static.HTTP2Config{},
 		Fingerprint:      &static.Fingerprint{HeaderPrefix: "X-Edge-", TCP: true},
-	}, nil, nil)
+	}, nil, nil, nil)
 	require.NoError(t, err)
 
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 	router.AddHTTPTLSConfig("example.com", &tls.Config{Certificates: []tls.Certificate{tlsCert}, NextProtos: []string{"http/1.1"}}, traefiktls.DefaultTLSConfigName)
 	router.SetHTTPSHandler(http.HandlerFunc(echoFingerprintHeaders), nil)

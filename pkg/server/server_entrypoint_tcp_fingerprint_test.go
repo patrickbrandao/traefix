@@ -115,10 +115,10 @@ func startEntryPointWithFingerprint(tb testing.TB, fp *static.Fingerprint) strin
 	}
 	config.Fingerprint = fp
 
-	entryPoint, err := NewTCPEntryPoint(tb.Context(), "", config, nil, nil)
+	entryPoint, err := NewTCPEntryPoint(tb.Context(), "", config, nil, nil, nil)
 	require.NoError(tb, err)
 
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(tb, err)
 	router.SetHTTPHandler(fingerprintHandler())
 	router.SetHTTPSHandler(fingerprintHandler(), fingerprintTLSConfig(tb))
@@ -461,10 +461,10 @@ func TestFingerprintEntryPoint_routers(t *testing.T) {
 		Fingerprint:      &static.Fingerprint{HeaderPrefix: "X-Edge-", QUICInitial: true},
 	}
 
-	entryPoint, err := NewTCPEntryPoint(t.Context(), "websecure", config, nil, nil)
+	entryPoint, err := NewTCPEntryPoint(t.Context(), "websecure", config, nil, nil, nil)
 	require.NoError(t, err)
 
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 	router.AddHTTPTLSConfig("example.com", &tls.Config{Certificates: []tls.Certificate{tlsCert}, NextProtos: []string{"h2", "http/1.1"}}, traefiktls.DefaultTLSConfigName)
 	router.SetHTTPSHandler(http.HandlerFunc(echoFingerprintHeaders), nil)
@@ -624,10 +624,10 @@ func TestFingerprintEntryPoint_http3(t *testing.T) {
 		HTTP2:            &static.HTTP2Config{},
 		HTTP3:            &static.HTTP3Config{},
 		Fingerprint:      fp,
-	}, nil, nil)
+	}, nil, nil, nil)
 	require.NoError(t, err)
 
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 	router.AddHTTPTLSConfig("example.com", &tls.Config{Certificates: []tls.Certificate{tlsCert}}, traefiktls.DefaultTLSConfigName)
 	router.SetHTTPSHandler(http.HandlerFunc(echoFingerprintHeaders), nil)

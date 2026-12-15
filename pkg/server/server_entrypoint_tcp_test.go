@@ -91,7 +91,7 @@ func TestAcceptTCPWithKeepAlive_listenerError(t *testing.T) {
 }
 
 func TestShutdownHijacked(t *testing.T) {
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 
 	router.SetHTTPHandler(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
@@ -107,7 +107,7 @@ func TestShutdownHijacked(t *testing.T) {
 }
 
 func TestShutdownHTTP(t *testing.T) {
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 
 	router.SetHTTPHandler(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
@@ -119,7 +119,7 @@ func TestShutdownHTTP(t *testing.T) {
 }
 
 func TestShutdownTCP(t *testing.T) {
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 
 	err = router.AddTCPRoute("HostSNI(`*`)", 0, "", tcp.HandlerFunc(func(conn tcp.WriteCloser) {
@@ -154,7 +154,7 @@ func testShutdown(t *testing.T, router *tcprouter.Router) {
 		Transport:        epConfig,
 		ForwardedHeaders: &static.ForwardedHeaders{},
 		HTTP2:            &static.HTTP2Config{},
-	}, nil, nil)
+	}, nil, nil, nil)
 	require.NoError(t, err)
 
 	conn, err := startEntrypoint(t, entryPoint, router)
@@ -241,10 +241,10 @@ func TestReadTimeoutWithoutFirstByte(t *testing.T) {
 		Transport:        epConfig,
 		ForwardedHeaders: &static.ForwardedHeaders{},
 		HTTP2:            &static.HTTP2Config{},
-	}, nil, nil)
+	}, nil, nil, nil)
 	require.NoError(t, err)
 
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 
 	router.SetHTTPHandler(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
@@ -280,10 +280,10 @@ func TestReadTimeoutWithFirstByte(t *testing.T) {
 		Transport:        epConfig,
 		ForwardedHeaders: &static.ForwardedHeaders{},
 		HTTP2:            &static.HTTP2Config{},
-	}, nil, nil)
+	}, nil, nil, nil)
 	require.NoError(t, err)
 
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 
 	router.SetHTTPHandler(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
@@ -322,10 +322,10 @@ func TestKeepAliveMaxRequests(t *testing.T) {
 		Transport:        epConfig,
 		ForwardedHeaders: &static.ForwardedHeaders{},
 		HTTP2:            &static.HTTP2Config{},
-	}, nil, nil)
+	}, nil, nil, nil)
 	require.NoError(t, err)
 
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 
 	router.SetHTTPHandler(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
@@ -370,10 +370,10 @@ func TestKeepAliveMaxTime(t *testing.T) {
 		Transport:        epConfig,
 		ForwardedHeaders: &static.ForwardedHeaders{},
 		HTTP2:            &static.HTTP2Config{},
-	}, nil, nil)
+	}, nil, nil, nil)
 	require.NoError(t, err)
 
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 
 	router.SetHTTPHandler(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
@@ -414,10 +414,10 @@ func TestKeepAliveH2c(t *testing.T) {
 		Transport:        epConfig,
 		ForwardedHeaders: &static.ForwardedHeaders{},
 		HTTP2:            &static.HTTP2Config{},
-	}, nil, nil)
+	}, nil, nil, nil)
 	require.NoError(t, err)
 
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 
 	router.SetHTTPHandler(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
@@ -478,10 +478,10 @@ func TestSNICheckClosesStaleConnectionHTTP1(t *testing.T) {
 		Transport:        epConfig,
 		ForwardedHeaders: &static.ForwardedHeaders{},
 		HTTP2:            &static.HTTP2Config{},
-	}, nil, nil)
+	}, nil, nil, nil)
 	require.NoError(t, err)
 
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 
 	next := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
@@ -529,10 +529,10 @@ func TestSNICheckClosesStaleConnectionHTTP2(t *testing.T) {
 		Transport:        epConfig,
 		ForwardedHeaders: &static.ForwardedHeaders{},
 		HTTP2:            &static.HTTP2Config{},
-	}, nil, nil)
+	}, nil, nil, nil)
 	require.NoError(t, err)
 
-	router, err := tcprouter.NewRouter(nil)
+	router, err := tcprouter.NewRouter(nil, "", nil)
 	require.NoError(t, err)
 
 	next := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
@@ -937,10 +937,10 @@ func TestAliasHeadersStrategy(t *testing.T) {
 				HTTP: static.HTTPConfig{
 					AliasHeadersStrategy: test.strategy,
 				},
-			}, nil, nil)
+			}, nil, nil, nil)
 			require.NoError(t, err)
 
-			router, err := tcprouter.NewRouter(nil)
+			router, err := tcprouter.NewRouter(nil, "", nil)
 			require.NoError(t, err)
 
 			var reachedBackend bool
@@ -1097,7 +1097,7 @@ func TestPathOperations(t *testing.T) {
 	}
 
 	// Create the HTTP server using newHTTPServer.
-	server, err := newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil))
+	server, err := newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil), "", nil)
 	require.NoError(t, err)
 
 	server.Switcher.UpdateHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1287,7 +1287,7 @@ func TestPathOperationsMergeSlashesDisabled(t *testing.T) {
 		AllowEncodedPercent: true,
 	}
 
-	server, err := newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil))
+	server, err := newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil), "", nil)
 	require.NoError(t, err)
 
 	server.Switcher.UpdateHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1415,7 +1415,7 @@ func TestSanitizePathConfigMatrix(t *testing.T) {
 			configuration.HTTP.SanitizePath = new(test.sanitize)
 			configuration.HTTP.MergeSlashes = new(test.merge)
 
-			server, err := newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil))
+			server, err := newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil), "", nil)
 			require.NoError(t, err)
 
 			server.Switcher.UpdateHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1469,7 +1469,7 @@ func TestHTTP2Config(t *testing.T) {
 	configuration.HTTP2.MaxReceiveBufferPerStream = int32(expectedReceiveBufferPerStream)
 
 	// Create the HTTP server using newHTTPServer.
-	server, err := newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil))
+	server, err := newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil), "", nil)
 	require.NoError(t, err)
 
 	// Get the underlying HTTP Server.
@@ -1526,7 +1526,7 @@ func TestHTTP2ReceiveBufferValidation(t *testing.T) {
 			configuration.HTTP2.MaxReceiveBufferPerConnection = test.perConnection
 			configuration.HTTP2.MaxReceiveBufferPerStream = test.perStream
 
-			_, err = newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil))
+			_, err = newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil), "", nil)
 			if test.expectedError != "" {
 				require.EqualError(t, err, test.expectedError)
 				return
@@ -1549,7 +1549,7 @@ func TestRequestTargetForms(t *testing.T) {
 	configuration := &static.EntryPoint{}
 	configuration.SetDefaults()
 
-	server, err := newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil))
+	server, err := newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil), "", nil)
 	require.NoError(t, err)
 
 	server.Switcher.UpdateHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1965,10 +1965,10 @@ func TestUnderscoreHeadersStrategy(t *testing.T) {
 				HTTP: static.HTTPConfig{
 					UnderscoreHeadersStrategy: test.strategy,
 				},
-			}, nil, nil)
+			}, nil, nil, nil)
 			require.NoError(t, err)
 
-			router, err := tcprouter.NewRouter(nil)
+			router, err := tcprouter.NewRouter(nil, "", nil)
 			require.NoError(t, err)
 
 			var reachedBackend bool
@@ -2078,7 +2078,7 @@ func TestHeaderNamesStrategiesWarnings(t *testing.T) {
 				ForwardedHeaders: &static.ForwardedHeaders{},
 				HTTP2:            &static.HTTP2Config{},
 				HTTP:             test.config,
-			}, nil, nil)
+			}, nil, nil, nil)
 			require.NoError(t, err)
 
 			// The counts guard against logging the warnings once per HTTP server instead of once per entry point.
@@ -2120,7 +2120,7 @@ func TestHeaderNamesStrategiesWarnings_GlobalDefault(t *testing.T) {
 		cfg.SetEffectiveConfiguration()
 		require.NoError(t, cfg.ValidateConfiguration())
 
-		_, err := NewTCPEntryPoint(ctx, "", cfg.EntryPoints["web"], nil, nil)
+		_, err := NewTCPEntryPoint(ctx, "", cfg.EntryPoints["web"], nil, nil, nil)
 		require.NoError(t, err)
 	}
 
@@ -2158,7 +2158,7 @@ func TestNewTCPEntryPoint_InvalidAliasHeadersStrategy(t *testing.T) {
 		ForwardedHeaders: &static.ForwardedHeaders{},
 		HTTP2:            &static.HTTP2Config{},
 		HTTP:             static.HTTPConfig{AliasHeadersStrategy: "foobar"},
-	}, nil, nil)
+	}, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid aliasHeadersStrategy value")
 }
@@ -2204,7 +2204,7 @@ func TestHTTP2RequestTLS(t *testing.T) {
 	configuration := &static.EntryPoint{}
 	configuration.SetDefaults()
 
-	server, err := newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil))
+	server, err := newHTTPServer(t.Context(), ln, configuration, false, requestdecorator.New(nil), "", nil)
 	require.NoError(t, err)
 
 	server.Switcher.UpdateHandler(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
@@ -2343,7 +2343,7 @@ func TestStickyBackendTransportReleasedWithClientConnection(t *testing.T) {
 				})
 			}
 
-			router, err := tcprouter.NewRouter(nil)
+			router, err := tcprouter.NewRouter(nil, "", nil)
 			require.NoError(t, err)
 
 			router.SetHTTPHandler(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
@@ -2374,7 +2374,7 @@ func TestStickyBackendTransportReleasedWithClientConnection(t *testing.T) {
 				Transport:        epConfig,
 				ForwardedHeaders: &static.ForwardedHeaders{},
 				HTTP2:            &static.HTTP2Config{},
-			}, nil, nil)
+			}, nil, nil, nil)
 			require.NoError(t, err)
 
 			conn, err := startEntrypoint(t, entryPoint, router)
