@@ -109,10 +109,10 @@ func variableValue(rawVariable, variable string, req *http.Request, responseHead
 
 	// Unlike $uri, the NGINX $request_uri is the client URI, unaffected by rewrites.
 	case requestURI:
-		return OriginalRequestURI(req), nil
+		return RequestURI(req), nil
 
 	case escapedRequestURI:
-		return url.QueryEscape(OriginalRequestURI(req)), nil
+		return url.QueryEscape(RequestURI(req)), nil
 
 	case scheme:
 		if req.TLS != nil {
