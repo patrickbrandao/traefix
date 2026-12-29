@@ -32,7 +32,7 @@ func (p *Provider) buildConfiguration(ctx context.Context, instances []ecsInstan
 			continue
 		}
 
-		confFromLabel, err := label.DecodeConfiguration(instance.Labels)
+		confFromLabel, err := label.DecodeConfigurationWithPrefixes(instance.Labels, p.LabelPrefixes)
 		if err != nil {
 			logger.Error().Err(err).Send()
 			continue
@@ -81,7 +81,7 @@ func (p *Provider) buildConfiguration(ctx context.Context, instances []ecsInstan
 			Labels map[string]string
 		}{
 			Name:   serviceName,
-			Labels: instance.Labels,
+			Labels: label.ExpandLabels(instance.Labels, p.LabelPrefixes),
 		}
 
 		provider.BuildRouterConfiguration(ctx, confFromLabel.HTTP, serviceName, p.defaultRuleTpl, model)
@@ -184,7 +184,7 @@ func (p *Provider) filterInstance(ctx context.Context, instance ecsInstance) boo
 		return false
 	}
 
-	matches, err := constraints.MatchLabels(instance.Labels, p.Constraints)
+	matches, err := constraints.MatchLabels(label.ExpandLabels(instance.Labels, p.LabelPrefixes), p.Constraints)
 	if err != nil {
 		logger.Error().Err(err).Msg("Error matching constraint expression")
 		return false

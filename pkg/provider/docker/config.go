@@ -42,7 +42,7 @@ func (p *DynConfBuilder) build(ctx context.Context, containersInspected []docker
 			continue
 		}
 
-		confFromLabel, err := label.DecodeConfiguration(container.Labels)
+		confFromLabel, err := label.DecodeConfigurationWithPrefixes(container.Labels, p.LabelPrefixes)
 		if err != nil {
 			logger.Error().Err(err).Send()
 			continue
@@ -93,7 +93,7 @@ func (p *DynConfBuilder) build(ctx context.Context, containersInspected []docker
 		}{
 			Name:          serviceName,
 			ContainerName: strings.TrimPrefix(container.Name, "/"),
-			Labels:        container.Labels,
+			Labels:        label.ExpandLabels(container.Labels, p.LabelPrefixes),
 		}
 
 		provider.BuildRouterConfiguration(ctx, confFromLabel.HTTP, serviceName, p.defaultRuleTpl, model)
@@ -238,7 +238,7 @@ func (p *DynConfBuilder) keepContainer(ctx context.Context, container dockerData
 		return false
 	}
 
-	matches, err := constraints.MatchLabels(container.Labels, p.Constraints)
+	matches, err := constraints.MatchLabels(label.ExpandLabels(container.Labels, p.LabelPrefixes), p.Constraints)
 	if err != nil {
 		logger.Error().Err(err).Msg("Error matching constraints expression")
 		return false

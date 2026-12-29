@@ -15,6 +15,7 @@ import (
 	ptypes "github.com/traefik/paerser/types"
 	"github.com/traefik/traefik/v3/pkg/cache"
 	"github.com/traefik/traefik/v3/pkg/cluster"
+	"github.com/traefik/traefik/v3/pkg/config/label"
 	otypes "github.com/traefik/traefik/v3/pkg/observability/types"
 	"github.com/traefik/traefik/v3/pkg/ping"
 	acmeprovider "github.com/traefik/traefik/v3/pkg/provider/acme"
@@ -124,11 +125,14 @@ type Core struct {
 	DefaultRuleSyntax string `description:"Defines the rule parser default syntax (v2 or v3)" json:"defaultRuleSyntax,omitempty" toml:"defaultRuleSyntax,omitempty" yaml:"defaultRuleSyntax,omitempty"`
 
 	StrictTLSOptions bool `description:"Disables the unsafe fallback to the default TLS options for the routers with conflicting TLS options." json:"strictTLSOptions,omitempty" toml:"strictTLSOptions,omitempty" yaml:"strictTLSOptions,omitempty" export:"true"`
+
+	LabelPrefixes []string `description:"Ordered list of label prefixes recognized by label-based providers (Traefix)." json:"labelPrefixes,omitempty" toml:"labelPrefixes,omitempty" yaml:"labelPrefixes,omitempty" export:"true"`
 }
 
 // SetDefaults sets the default values.
 func (c *Core) SetDefaults() {
 	c.DefaultRuleSyntax = "v3"
+	c.LabelPrefixes = label.DefaultPrefixes()
 }
 
 // SpiffeClientConfig defines the SPIFFE client configuration.
@@ -417,6 +421,41 @@ func (c *Configuration) SetEffectiveConfiguration() {
 	// This allows the provider to adapt the matcher syntax to the desired rule syntax version.
 	if c.Core != nil && c.Providers.KubernetesIngress != nil {
 		c.Providers.KubernetesIngress.DefaultRuleSyntax = c.Core.DefaultRuleSyntax
+	}
+
+	if c.Core != nil {
+		c.Core.LabelPrefixes = label.SanitizePrefixes(c.Core.LabelPrefixes)
+	}
+
+	if c.Providers != nil {
+		var defaultLabelPrefixes []string
+		if c.Core != nil {
+			defaultLabelPrefixes = c.Core.LabelPrefixes
+		}
+
+		if c.Providers.Docker != nil {
+			if len(c.Providers.Docker.LabelPrefixes) == 0 {
+				c.Providers.Docker.LabelPrefixes = defaultLabelPrefixes
+			} else {
+				c.Providers.Docker.LabelPrefixes = label.SanitizePrefixes(c.Providers.Docker.LabelPrefixes)
+			}
+		}
+
+		if c.Providers.Swarm != nil {
+			if len(c.Providers.Swarm.LabelPrefixes) == 0 {
+				c.Providers.Swarm.LabelPrefixes = defaultLabelPrefixes
+			} else {
+				c.Providers.Swarm.LabelPrefixes = label.SanitizePrefixes(c.Providers.Swarm.LabelPrefixes)
+			}
+		}
+
+		if c.Providers.Ecs != nil {
+			if len(c.Providers.Ecs.LabelPrefixes) == 0 {
+				c.Providers.Ecs.LabelPrefixes = defaultLabelPrefixes
+			} else {
+				c.Providers.Ecs.LabelPrefixes = label.SanitizePrefixes(c.Providers.Ecs.LabelPrefixes)
+			}
+		}
 	}
 
 	for _, resolver := range c.CertificatesResolvers {

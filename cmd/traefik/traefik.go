@@ -30,6 +30,7 @@ import (
 	"github.com/traefik/traefik/v3/pkg/cluster"
 	"github.com/traefik/traefik/v3/pkg/collector"
 	"github.com/traefik/traefik/v3/pkg/config/dynamic"
+	"github.com/traefik/traefik/v3/pkg/config/label"
 	"github.com/traefik/traefik/v3/pkg/config/runtime"
 	"github.com/traefik/traefik/v3/pkg/config/static"
 	"github.com/traefik/traefik/v3/pkg/mesh"
@@ -129,6 +130,10 @@ func runCmd(staticConfiguration *static.Configuration) error {
 
 	if err := staticConfiguration.ValidateConfiguration(); err != nil {
 		return err
+	}
+
+	if staticConfiguration.Core != nil && len(staticConfiguration.Core.LabelPrefixes) > 0 {
+		label.SetDefaultPrefixes(staticConfiguration.Core.LabelPrefixes)
 	}
 
 	log.Info().Str("version", version.Version).
