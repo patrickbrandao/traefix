@@ -661,7 +661,7 @@ func TestPrometheusHeaderLabelsWithDots(t *testing.T) {
 	// The header label names are kept as configured.
 	prometheusRegistry.
 		EntryPointReqsCounter().
-		With(http.Header{"User-Agent": {"curl"}}, "code", strconv.Itoa(http.StatusOK), "method", http.MethodGet, "protocol", "http", "entrypoint", "web").
+		With(http.Header{"User-Agent": {"curl"}}, nil, "code", strconv.Itoa(http.StatusOK), "method", http.MethodGet, "protocol", "http", "entrypoint", "web").
 		Add(1)
 
 	family := findMetricFamily(entryPointReqsTotalName, mustScrape())
