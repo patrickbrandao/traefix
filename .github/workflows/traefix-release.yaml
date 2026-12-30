@@ -1,0 +1,134 @@
+name: Traefix Release
+
+# Compila os binários estáticos Linux (amd64/arm64) do Traefix e do Infopage
+# e anexa os tarballs + checksums SHA256 na release do GitHub.
+# Arquivo exclusivo do Traefix (não existe no upstream) para evitar conflitos de merge.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag da release (ex.: v3.8.0-rc.3-traefix.6)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: traefix-release-${{ github.event.inputs.tag || github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release-binaries:
+    if: github.repository == 'patrickbrandao/traefix'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Resolve release tag
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TAG="${INPUT_TAG}"
+          elif [[ "${EVENT_NAME}" == "release" ]]; then
+            TAG="${RELEASE_TAG}"
+          else
+            TAG="${REF_NAME}"
+          fi
+          if [[ -z "${TAG}" ]]; then
+            echo "erro: não foi possível resolver a tag da release" >&2
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out code
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          ref: ${{ steps.resolve.outputs.tag }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Enable corepack
+        run: npm i -g corepack@0.36.0 --ignore-scripts
+
+      - name: Set up Node.js
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: webui/.nvmrc
+          cache: yarn
+          cache-dependency-path: webui/yarn.lock
+
+      - name: Build WebUI
+        working-directory: ./webui
+        env:
+          VITE_APP_BASE_URL: ""
+          VITE_APP_BASE_API_URL: "/api"
+        run: |
+          yarn install
+          yarn build
+
+      - name: Set up Go
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version-file: '.go-version'
+          check-latest: true
+
+      - name: Build static Linux binaries and checksums
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+          OUT_DIR: dist/release
+        run: ./scripts/traefix/release-binaries.sh "${TAG}"
+
+      - name: Upload release assets to GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          ASSETS=(
+            "dist/release/traefix_${TAG}_linux_amd64.tar.gz"
+            "dist/release/traefix_${TAG}_linux_arm64.tar.gz"
+            "dist/release/traefix-infopage_${TAG}_linux_amd64.tar.gz"
+            "dist/release/traefix-infopage_${TAG}_linux_arm64.tar.gz"
+            "dist/release/traefix_${TAG}_checksums.txt"
+          )
+
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${TAG}" "${ASSETS[@]}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Traefix ${TAG}" \
+              --latest \
+              --generate-notes
+          fi
+
+      - name: Verify published assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          names="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
+          echo "${names}"
+          for expected in \
+            "traefix_${TAG}_linux_amd64.tar.gz" \
+            "traefix_${TAG}_linux_arm64.tar.gz" \
+            "traefix-infopage_${TAG}_linux_amd64.tar.gz" \
+            "traefix-infopage_${TAG}_linux_arm64.tar.gz" \
+            "traefix_${TAG}_checksums.txt"; do
+            if ! grep -Fxq "${expected}" <<<"${names}"; then
+              echo "erro: asset esperado ausente na release ${TAG}: ${expected}" >&2
+              exit 1
+            fi
+          done
