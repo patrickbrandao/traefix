@@ -9378,6 +9378,7 @@ func TestLoadIngressRoutes(t *testing.T) {
 									Value: "foo://bar",
 								},
 							},
+							CurvePreferences: []string{"X25519MLKEM768", "SecP384r1MLKEM1024"},
 							Spiffe: &dynamic.Spiffe{
 								IDs: []string{
 									"spiffe://foo/buz",
@@ -9534,6 +9535,7 @@ func TestLoadIngressRoutes(t *testing.T) {
 									Value: "foo://bar",
 								},
 							},
+							CurvePreferences: []string{"X25519MLKEM768", "SecP384r1MLKEM1024"},
 							Spiffe: &dynamic.Spiffe{
 								IDs: []string{
 									"spiffe://foo/buz",

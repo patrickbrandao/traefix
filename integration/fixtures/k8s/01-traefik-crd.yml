@@ -3550,6 +3550,12 @@ spec:
                 items:
                   type: string
                 type: array
+              curvePreferences:
+                description: CurvePreferences defines the key exchanges to offer when
+                  contacting backend servers.
+                items:
+                  type: string
+                type: array
               disableCompression:
                 description: DisableCompression disables compression handling for
                   connections with backend servers.

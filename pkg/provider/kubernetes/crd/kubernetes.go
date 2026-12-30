@@ -539,6 +539,7 @@ func (p *Provider) BuildConfiguration(ctx context.Context, client *Client) *dyna
 			CipherSuites:        cipherSuites,
 			MinVersion:          minVersion,
 			MaxVersion:          maxVersion,
+			CurvePreferences:    serversTransport.Spec.CurvePreferences,
 			DisableHTTP2:        serversTransport.Spec.DisableHTTP2,
 			DisableCompression:  serversTransport.Spec.DisableCompression,
 			MaxIdleConnsPerHost: serversTransport.Spec.MaxIdleConnsPerHost,
