@@ -53,14 +53,14 @@ const (
 	otelRouterRespsBytesTotalName = "traefik_router_responses_bytes_total"
 
 	// service level.
-	otelServiceReqsTotalName       = "traefik_service_requests_total"
-	otelServiceReqsTLSTotalName    = "traefik_service_requests_tls_total"
-	otelServiceReqDurationName     = "traefik_service_request_duration_seconds"
-	otelServiceRetriesTotalName    = "traefik_service_retries_total"
+	otelServiceReqsTotalName        = "traefik_service_requests_total"
+	otelServiceReqsTLSTotalName     = "traefik_service_requests_tls_total"
+	otelServiceReqDurationName      = "traefik_service_request_duration_seconds"
+	otelServiceRetriesTotalName     = "traefik_service_retries_total"
 	otelServiceServerUpName         = "traefik_service_server_up"
 	otelServiceInflightRequestsName = "traefik_service_inflight_requests"
 	otelServiceReqsBytesTotalName   = "traefik_service_requests_bytes_total"
-	otelServiceRespsBytesTotalName = "traefik_service_responses_bytes_total"
+	otelServiceRespsBytesTotalName  = "traefik_service_responses_bytes_total"
 
 	// TCP router level.
 	otelRouterTCPConnectionsName           = "traefik.router.tcp.connections"
