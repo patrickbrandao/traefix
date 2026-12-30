@@ -111,7 +111,7 @@ func newMeshTestManager(t *testing.T, conf *runtime.Configuration, mesh *fakeMes
 	tlsManager := traefiktls.NewManager(nil)
 	tlsManager.UpdateConfigs(t.Context(), map[string]traefiktls.Store{}, map[string]traefiktls.Options{"default": {}}, []*traefiktls.CertAndStores{})
 
-	manager := NewManager(conf, serviceManager, tcpmiddleware.NewBuilder(conf.TCPMiddlewares), nil, nil, tlsManager, nil)
+	manager := NewManager(conf, serviceManager, tcpmiddleware.NewBuilder(conf.TCPMiddlewares), nil, nil, tlsManager, nil, nil)
 
 	if mesh != nil {
 		manager.SetMeshDecider(mesh)
