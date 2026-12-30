@@ -3133,7 +3133,7 @@ func generateTestFilename(desc string) string {
 func TestLoadConfigurationFromIngressesWithCrossProviderNamespaces(t *testing.T) {
 	testCases := []struct {
 		desc                    string
-		crossProviderNamespaces []string
+		crossProviderNamespaces *[]string
 		path                    string
 		wantRouter              string
 		wantService             string
@@ -3146,18 +3146,23 @@ func TestLoadConfigurationFromIngressesWithCrossProviderNamespaces(t *testing.T)
 		},
 		{
 			desc:                    "Ingress with router middleware annotation is dropped when option is empty",
-			crossProviderNamespaces: []string{},
+			crossProviderNamespaces: &[]string{},
+			path:                    "fixtures/Ingress-with-annotations.yml",
+		},
+		{
+			desc:                    "Ingress with router middleware annotation is dropped when option is empty (pointer to nil slice, as decoded from configuration)",
+			crossProviderNamespaces: new([]string),
 			path:                    "fixtures/Ingress-with-annotations.yml",
 		},
 		{
 			desc:                    "Ingress with router middleware annotation is kept when its namespace is allow-listed",
-			crossProviderNamespaces: []string{"testing"},
+			crossProviderNamespaces: &[]string{"testing"},
 			path:                    "fixtures/Ingress-with-annotations.yml",
 			wantRouter:              "testing-bar",
 		},
 		{
 			desc:                    "Ingress with router middleware annotation is dropped when its namespace is not allow-listed",
-			crossProviderNamespaces: []string{"other"},
+			crossProviderNamespaces: &[]string{"other"},
 			path:                    "fixtures/Ingress-with-annotations.yml",
 		},
 		{
@@ -3168,18 +3173,23 @@ func TestLoadConfigurationFromIngressesWithCrossProviderNamespaces(t *testing.T)
 		},
 		{
 			desc:                    "Service with middlewares annotation is dropped when option is empty",
-			crossProviderNamespaces: []string{},
+			crossProviderNamespaces: &[]string{},
+			path:                    "fixtures/Ingress-with-service-middlewares-annotation.yml",
+		},
+		{
+			desc:                    "Service with middlewares annotation is dropped when option is empty (pointer to nil slice, as decoded from configuration)",
+			crossProviderNamespaces: new([]string),
 			path:                    "fixtures/Ingress-with-service-middlewares-annotation.yml",
 		},
 		{
 			desc:                    "Service with middlewares annotation is kept when its namespace is allow-listed",
-			crossProviderNamespaces: []string{"testing"},
+			crossProviderNamespaces: &[]string{"testing"},
 			path:                    "fixtures/Ingress-with-service-middlewares-annotation.yml",
 			wantService:             "testing-service1-80",
 		},
 		{
 			desc:                    "Service with middlewares annotation is dropped when its namespace is not allow-listed",
-			crossProviderNamespaces: []string{"other"},
+			crossProviderNamespaces: &[]string{"other"},
 			path:                    "fixtures/Ingress-with-service-middlewares-annotation.yml",
 		},
 	}
@@ -3215,7 +3225,7 @@ func TestLoadConfigurationFromIngressesWithCrossProviderNamespaces(t *testing.T)
 func TestLoadConfigurationFromIngressesWithCrossProviderNamespaces_TLSOptions(t *testing.T) {
 	testCases := []struct {
 		desc                    string
-		crossProviderNamespaces []string
+		crossProviderNamespaces *[]string
 		wantRouter              string
 	}{
 		{
@@ -3225,16 +3235,20 @@ func TestLoadConfigurationFromIngressesWithCrossProviderNamespaces_TLSOptions(t 
 		},
 		{
 			desc:                    "Ingress with TLS options annotation is dropped when option is empty",
-			crossProviderNamespaces: []string{},
+			crossProviderNamespaces: &[]string{},
+		},
+		{
+			desc:                    "Ingress with TLS options annotation is dropped when option is empty (pointer to nil slice, as decoded from configuration)",
+			crossProviderNamespaces: new([]string),
 		},
 		{
 			desc:                    "Ingress with TLS options annotation is kept when its namespace is allow-listed",
-			crossProviderNamespaces: []string{"testing"},
+			crossProviderNamespaces: &[]string{"testing"},
 			wantRouter:              "testing-bar",
 		},
 		{
 			desc:                    "Ingress with TLS options annotation is dropped when its namespace is not allow-listed",
-			crossProviderNamespaces: []string{"other"},
+			crossProviderNamespaces: &[]string{"other"},
 		},
 	}
 
@@ -3263,7 +3277,7 @@ func TestLoadConfigurationFromIngressesWithCrossProviderNamespaces_TLSOptions(t 
 func TestLoadConfigurationFromIngressesWithCrossProviderNamespaces_ServersTransport(t *testing.T) {
 	testCases := []struct {
 		desc                    string
-		crossProviderNamespaces []string
+		crossProviderNamespaces *[]string
 		wantService             string
 	}{
 		{
@@ -3273,16 +3287,20 @@ func TestLoadConfigurationFromIngressesWithCrossProviderNamespaces_ServersTransp
 		},
 		{
 			desc:                    "Service with serversTransport annotation is dropped when option is empty",
-			crossProviderNamespaces: []string{},
+			crossProviderNamespaces: &[]string{},
+		},
+		{
+			desc:                    "Service with serversTransport annotation is dropped when option is empty (pointer to nil slice, as decoded from configuration)",
+			crossProviderNamespaces: new([]string),
 		},
 		{
 			desc:                    "Service with serversTransport annotation is kept when its namespace is allow-listed",
-			crossProviderNamespaces: []string{"testing"},
+			crossProviderNamespaces: &[]string{"testing"},
 			wantService:             "testing-service1-80",
 		},
 		{
 			desc:                    "Service with serversTransport annotation is dropped when its namespace is not allow-listed",
-			crossProviderNamespaces: []string{"other"},
+			crossProviderNamespaces: &[]string{"other"},
 		},
 	}
 
