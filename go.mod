@@ -61,7 +61,7 @@ require (
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // No tag on the repo.
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
-	github.com/quic-go/quic-go v0.65.0
+	github.com/quic-go/quic-go v0.66.0
 	github.com/redis/go-redis/v9 v9.21.0
 	github.com/rs/zerolog v1.34.0
 	github.com/samber/slog-zerolog/v2 v2.9.2
@@ -437,7 +437,7 @@ replace (
 // Each replace pins the same upstream release as the require above: scripts/traefix/check-forks.sh fails otherwise.
 replace (
 	github.com/quic-go/qpack => github.com/patrickbrandao/traefix-qpack v0.6.0-traefix.1
-	github.com/quic-go/quic-go => github.com/patrickbrandao/traefix-quic-go v0.65.0-traefix.3
+	github.com/quic-go/quic-go => github.com/patrickbrandao/traefix-quic-go v0.66.0-traefix.1
 	golang.org/x/net => github.com/patrickbrandao/traefix-net v0.62.0-traefix.1
 )
 

@@ -53,14 +53,14 @@ func newTunnelRequest(ctx context.Context, header http.Header, body io.Reader) (
 // OpenStream opens a stream through the link. The header tells the other end what the stream is for.
 // The stream ends with the context.
 func (s *session) OpenStream(ctx context.Context, header http.Header) (Stream, error) {
-	stream, _, err := s.openTunnel(ctx, header)
+	stream, _, err := s.openTunnel(ctx, header, false)
 
 	return stream, err
 }
 
 // OpenFlow opens a flow of packets through the link. The flow ends with the context.
 func (s *session) OpenFlow(ctx context.Context, header http.Header) (*Flow, error) {
-	stream, datagrams, err := s.openTunnel(ctx, header)
+	stream, datagrams, err := s.openTunnel(ctx, header, true)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ func (s *session) OpenFlow(ctx context.Context, header http.Header) (*Flow, erro
 	return newFlow(ctx, stream, datagrams), nil
 }
 
-func (s *session) openTunnel(ctx context.Context, header http.Header) (Stream, datagrammer, error) {
+func (s *session) openTunnel(ctx context.Context, header http.Header, withDatagrams bool) (Stream, datagrammer, error) {
 	if s.h3 == nil {
 		stream, err := s.openTunnelTCP(ctx, header)
 		return stream, nil, err
@@ -77,6 +77,12 @@ func (s *session) openTunnel(ctx context.Context, header http.Header) (Stream, d
 	req, err := newTunnelRequest(ctx, header, nil)
 	if err != nil {
 		return nil, nil, err
+	}
+
+	// RFC 9297 section 2 restricts HTTP Datagrams to Extended CONNECT requests;
+	// quic-go v0.66+ aborts streams carrying datagrams without a :protocol pseudo-header.
+	if withDatagrams {
+		req.Proto = "traefix-mesh"
 	}
 
 	str, err := s.h3.OpenRequestStream(ctx)
@@ -162,33 +168,43 @@ func acceptTunnel(rw http.ResponseWriter, req *http.Request) (Stream, datagramme
 
 	rw.WriteHeader(http.StatusOK)
 
-	if streamer, ok := rw.(http3.HTTPStreamer); ok {
-		str, err := streamer.HTTPStream()
-		if err != nil {
-			return nil, nil, err
-		}
-
-		return &quicServerStream{str: str}, str, nil
-	}
-
 	controller := http.NewResponseController(rw)
 
 	if err := controller.Flush(); err != nil {
 		return nil, nil, err
 	}
 
+	if streamer, ok := rw.(http3.HTTPStreamer); ok {
+		str := streamer.HTTPStream()
+		return &quicServerStream{str: str}, str, nil
+	}
+
 	return &tcpServerStream{body: req.Body, rw: rw, controller: controller, done: req.Context().Done()}, nil, nil
 }
 
 type quicClientStream struct {
-	str  *http3.RequestStream
-	stop func() bool
+	str     *http3.RequestStream
+	stop    func() bool
+	writeMu sync.Mutex
 }
 
-func (s *quicClientStream) Read(p []byte) (int, error)  { return s.str.Read(p) }
-func (s *quicClientStream) Write(p []byte) (int, error) { return s.str.Write(p) }
-func (s *quicClientStream) CloseWrite() error           { return s.str.Close() }
-func (s *quicClientStream) Done() <-chan struct{}       { return s.str.Context().Done() }
+func (s *quicClientStream) Read(p []byte) (int, error) { return s.str.Read(p) }
+
+func (s *quicClientStream) Write(p []byte) (int, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	return s.str.Write(p)
+}
+
+func (s *quicClientStream) CloseWrite() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	return s.str.Close()
+}
+
+func (s *quicClientStream) Done() <-chan struct{} { return s.str.Context().Done() }
 
 func (s *quicClientStream) Close() error {
 	if s.stop != nil {
@@ -196,24 +212,46 @@ func (s *quicClientStream) Close() error {
 	}
 
 	s.str.CancelRead(streamCanceled)
+	_ = s.str.SetWriteDeadline(time.Now())
+
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 
 	return s.str.Close()
 }
 
 type quicServerStream struct {
-	str *http3.Stream
+	str     *http3.Stream
+	writeMu sync.Mutex
 }
 
-func (s *quicServerStream) Read(p []byte) (int, error)  { return s.str.Read(p) }
-func (s *quicServerStream) Write(p []byte) (int, error) { return s.str.Write(p) }
-func (s *quicServerStream) CloseWrite() error           { return s.str.Close() }
-func (s *quicServerStream) Done() <-chan struct{}       { return s.str.Context().Done() }
+func (s *quicServerStream) Read(p []byte) (int, error) { return s.str.Read(p) }
+
+func (s *quicServerStream) Write(p []byte) (int, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	return s.str.Write(p)
+}
+
+func (s *quicServerStream) CloseWrite() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	return s.str.Close()
+}
+
+func (s *quicServerStream) Done() <-chan struct{} { return s.str.Context().Done() }
 
 func (s *quicServerStream) SetReadDeadline(t time.Time) error  { return s.str.SetReadDeadline(t) }
 func (s *quicServerStream) SetWriteDeadline(t time.Time) error { return s.str.SetWriteDeadline(t) }
 
 func (s *quicServerStream) Close() error {
 	s.str.CancelRead(streamCanceled)
+	_ = s.str.SetWriteDeadline(time.Now())
+
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 
 	return s.str.Close()
 }
